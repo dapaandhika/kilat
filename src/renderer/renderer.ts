@@ -1,5 +1,6 @@
 import type { Filter, ItemView, Category } from '../main/types';
 import type { ActivateMode, KilatApi } from '../preload/preload';
+import { Spring, easeIn, easeOut, settleAll, type Ease, type SpringOpts } from './spring';
 
 declare global { interface Window { kilat: KilatApi } }
 
@@ -41,13 +42,111 @@ let timer: number | undefined;
 let animations = true;
 let mouseOver: boolean | null = null;
 
+/** Jendela sedang tampil (antara "show" dan "hidden"); selagi tersembunyi tidak ada yang dianimasikan. */
+let visible = false;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-const animating = () => animations && !reducedMotion.matches;
+/**
+ * Satu-satunya sumber kebenaran: animasi hanya berjalan bila jendela tampil, pengaturan mengizinkan,
+ * dan Windows tidak meminta gerak dikurangi ("Animation effects").
+ */
+const animating = () => visible && animations && !reducedMotion.matches;
 
-// ------------------------------------------------------------ tampilan
+// ------------------------------------------------------------ parameter animasi (mudah disetel ulang)
+
+/** Kartu membuka: sedikit overshoot lalu mantap. */
+const CARD_OPEN: SpringOpts = { frequency: 3.2, damping: 0.72, precision: 0.05 };
+const CARD_SCALE: SpringOpts = { ...CARD_OPEN, precision: 0.0005 };
+const CARD_FROM_Y = -8;
+const CARD_FROM_SCALE = 0.96;
+const CARD_FADE_IN_MS = 120;
+/** Kartu menutup: cepat, tanpa pantulan. Fallback di bawah (140 ms) dan di main (200 ms) harus lebih panjang. */
+const CARD_CLOSE_MS = 100;
+const CARD_CLOSE_SCALE = 0.985;
+const CLOSE_FALLBACK_MS = 140;
+/** Tinggi area hasil: hampir tanpa pantulan supaya isi daftar tidak bergoyang. */
+const RES_HEIGHT: SpringOpts = { frequency: 4.5, damping: 0.9, precision: 0.25 };
+/** Sorotan & gulir; versi cepat dipakai saat tertinggal lebih dari satu baris (panah ditahan, PageUp/Down). */
+const HL: SpringOpts = { frequency: 7, damping: 0.85, precision: 0.1 };
+const HL_FAST: SpringOpts = { frequency: 14, damping: 0.9, precision: 0.1 };
+/** Efek melar sorotan: scaleY = 1 + min(|v|·k, maks), v dalam px/detik. */
+const STRETCH_K = 0.0001;
+const STRETCH_MAX = 0.08;
+/** Baris baru masuk. */
+const ROW_IN_MS = 140;
+const ROW_IN_Y = 6;
+const ROW_STAGGER_MS = 18;
+const ROW_STAGGER_MAX = 6;
+/** Lebar chip filter. */
+const CHIP: SpringOpts = { frequency: 5, damping: 0.8, precision: 0.3 };
+/** Getaran peringatan konfirmasi (impuls velocity, px/detik). */
+const SHAKE: SpringOpts = { frequency: 6, damping: 0.35, precision: 0.05 };
+const SHAKE_KICK = 220;
+/** Opsi dummy untuk nilai yang hanya digerakkan tween. */
+const TWEEN_ONLY: SpringOpts = { frequency: 1, damping: 1, precision: 0.001 };
+
+/** Jalankan spring, atau langsung lompat bila animasi dimatikan. */
+function go(s: Spring, target: number, opts?: SpringOpts): void {
+  if (animating()) s.to(target, opts); else s.snap(target);
+}
+/** Jalankan tween, atau langsung lompat bila animasi dimatikan. */
+function fade(s: Spring, target: number, ms: number, ease: Ease, opt?: { delay?: number; done?: () => void }): void {
+  if (animating()) s.tween(target, ms, ease, opt);
+  else { s.snap(target); opt?.done?.(); }
+}
+
+// ------------------------------------------------------------ kartu
+
+const cardY = new Spring(0, CARD_OPEN, applyCard);
+const cardS = new Spring(1, CARD_SCALE, applyCard);
+const cardO = new Spring(1, TWEEN_ONLY, applyCard);
+
+function applyCard(): void {
+  const moving = cardY.moving || cardS.moving || cardO.moving;
+  // Saat diam & terbuka, gaya inline dikosongkan: tampilan statis persis seperti tanpa animasi.
+  card.style.transform = cardY.value === 0 && cardS.value === 1 ? '' : `translateY(${cardY.value}px) scale(${cardS.value})`;
+  card.style.opacity = cardO.value === 1 ? '' : String(cardO.value);
+  card.style.willChange = moving ? 'transform, opacity' : '';
+}
+
+// ------------------------------------------------------------ tinggi hasil
+
+const resH = new Spring(0, RES_HEIGHT, () => { res.style.height = `${resH.value}px`; });
+
+// ------------------------------------------------------------ sorotan, gulir, getaran
+
+const hlY = new Spring(0, HL, applyHl);
+const scrollS = new Spring(0, HL, () => { scroller.scrollTop = scrollS.value; });
+const shake = new Spring(0, SHAKE, () => { applyHl(); if (shakeRec) applyRow(shakeRec); });
+/** Baris yang sedang bergetar (konfirmasi). */
+let shakeRec: RowRec | null = null;
+
+function applyHl(): void {
+  // Melar sedikit selagi bergerak, kembali ke 1 saat berhenti.
+  const stretch = 1 + Math.min(Math.abs(hlY.velocity) * STRETCH_K, STRETCH_MAX);
+  hl.style.transform = `translate(${shake.value}px, ${hlY.value}px)` + (stretch !== 1 ? ` scaleY(${stretch})` : '');
+  hl.style.willChange = hlY.moving || shake.moving ? 'transform' : '';
+}
+
+function stopShake(): void {
+  if (!shakeRec && !shake.moving) return;
+  const rec = shakeRec;
+  shakeRec = null;
+  shake.snap(0);
+  if (rec) applyRow(rec);
+}
+
+// Roda mouse mengambil alih gulir dari spring.
+scroller.addEventListener('wheel', () => { if (scrollS.moving) scrollS.stop(); }, { passive: true });
+
+// ------------------------------------------------------------ chip filter
+
+const filterW = new Spring(0, CHIP, () => {
+  filterBtn.style.width = filterW.moving ? `${filterW.value}px` : '';
+});
 
 function renderFilter(swap = false): void {
   const f = FILTERS.find(x => x.id === filter)!;
+  const before = filterW.moving ? filterW.value : filterBtn.getBoundingClientRect().width;
   filterLabel.textContent = f.label;
   filterBtn.classList.toggle('on', filter !== 'all');
   if (swap) {
@@ -55,7 +154,15 @@ function renderFilter(swap = false): void {
     void filterLabel.offsetWidth; // ulang animasi
     filterLabel.classList.add('swap');
   }
+  if (!swap || !animating() || !before) { filterW.snap(0); return; }
+  // Ukur lebar alami label baru, lalu animasikan dari lebar sekarang (tanpa satu frame pun di ukuran baru).
+  filterBtn.style.width = '';
+  const after = filterBtn.getBoundingClientRect().width;
+  if (!filterW.moving) filterW.value = before;
+  filterW.to(after);
 }
+
+// ------------------------------------------------------------ baris bantuan
 
 function kbd(...keys: string[]): HTMLElement[] {
   return keys.map(k => { const e = document.createElement('kbd'); e.textContent = k; return e; });
@@ -80,6 +187,8 @@ function renderKeys(): void {
   keysEl.replaceChildren(...hints);
 }
 
+// ------------------------------------------------------------ tata letak
+
 /** Tinggi maksimum daftar agar kartu tidak melewati jendela. */
 function maxListHeight(): number {
   const room = window.innerHeight - 10 - 2 - 54 - 1 - (foot.offsetHeight || 30) - 26;
@@ -88,92 +197,195 @@ function maxListHeight(): number {
 
 function layout(): void {
   const listH = Math.min(results.length * ROW, maxListHeight());
-  scroller.style.height = `${listH}px`;
-  res.style.height = results.length ? `${listH + 1 + foot.offsetHeight}px` : '0px';
+  // +1 untuk garis atas #scroller (box-sizing: border-box), supaya baris terakhir tidak terpotong 1 px.
+  scroller.style.height = `${listH + 1}px`;
+  go(resH, results.length ? listH + 1 + foot.offsetHeight : 0);
 }
 
-/** Gerakkan sorotan ke baris terpilih; `slide` = beranimasi, selain itu langsung lompat. */
-function placeHighlight(slide: boolean): void {
-  if (!results.length) { hl.classList.add('none'); return; }
+/**
+ * Gerakkan sorotan (dan gulir) ke baris terpilih; `slide` = beranimasi, selain itu langsung lompat.
+ * `step` = pindah satu baris (panah/Ctrl+J/K): sorotan dijamin tertinggal paling banyak satu baris,
+ * berapa pun lambatnya frame (mis. tombol ditahan saat komputer sibuk).
+ */
+function placeHighlight(slide: boolean, step = false): void {
+  if (!results.length) { hl.classList.add('none'); hlY.snap(0); scrollS.snap(0); return; }
   hl.classList.remove('none');
-  if (!slide || !animating()) {
-    hl.classList.add('jump');
-    hl.style.transform = `translateY(${selected * ROW}px)`;
-    void hl.offsetWidth;
-    hl.classList.remove('jump');
-  } else {
-    hl.style.transform = `translateY(${selected * ROW}px)`;
-  }
-  const top = selected * ROW;
+  const y = selected * ROW;
+  const anim = slide && animating();
+  // Tertinggal lebih dari satu baris (panah ditahan / PageUp-Down): kejar dengan spring yang lebih cepat.
+  if (anim && step && Math.abs(y - hlY.value) > ROW) hlY.value = y - Math.sign(y - hlY.value) * ROW;
+  if (anim) hlY.to(y, Math.abs(y - hlY.value) > ROW ? HL_FAST : HL);
+  else hlY.snap(y);
+
+  // Gulir memakai spring yang sama supaya sorotan dan daftar bergerak sebagai satu kesatuan.
   const view = scroller.clientHeight;
-  let target = scroller.scrollTop;
-  if (top < target) target = top;
-  else if (top + ROW > target + view) target = top + ROW - view;
-  if (target !== scroller.scrollTop) scroller.scrollTo({ top: target, behavior: slide && animating() ? 'smooth' : 'auto' });
+  if (!scrollS.moving) scrollS.value = scroller.scrollTop;
+  const current = scrollS.moving ? scrollS.target : scroller.scrollTop;
+  let target = current;
+  if (y < target) target = y;
+  else if (y + ROW > target + view) target = y + ROW - view;
+  target = Math.max(0, Math.min(target, scroller.scrollHeight - view));
+  if (target === current) return;
+  if (anim && step && Math.abs(target - scrollS.value) > ROW) scrollS.value = target - Math.sign(target - scrollS.value) * ROW;
+  if (anim) scrollS.to(target, Math.abs(target - scrollS.value) > ROW ? HL_FAST : HL);
+  else scrollS.snap(target);
 }
 
 function updateSelectionClasses(): void {
-  list.querySelectorAll('.row').forEach((li, i) => {
+  for (const [i, li] of [...list.children].entries()) {
     li.classList.toggle('sel', i === selected);
     li.setAttribute('aria-selected', String(i === selected));
-  });
+  }
   input.setAttribute('aria-activedescendant', results.length ? `r${selected}` : '');
 }
 
-function subtitleOf(r: ItemView, i: number): HTMLElement | null {
-  const warn = r.confirm && armed === r.id && i === selected;
-  if (!r.subtitle && !warn) return null;
+// ------------------------------------------------------------ baris (rekonsiliasi berdasarkan id)
+
+interface RowRec {
+  id: string;
+  li: HTMLLIElement;
+  ico: HTMLDivElement;
+  txt: HTMLDivElement;
+  title: HTMLDivElement;
+  tag: HTMLDivElement;
+  num: HTMLDivElement;
+  /** Kunci isi subjudul yang sedang tampil, agar tidak diganti tanpa perlu. */
+  subKey: string;
+  glyph: string;
+  index: number;
+  iconRequested: boolean;
+  enterO: Spring | null;
+  enterY: Spring | null;
+}
+
+/** Baris yang sedang tampil, berdasarkan id hasil. Baris dengan id yang sama dipakai ulang. */
+const rows = new Map<string, RowRec>();
+
+function applyRow(rec: RowRec): void {
+  const x = rec === shakeRec ? shake.value : 0;
+  const y = rec.enterY?.value ?? 0;
+  rec.li.style.transform = x || y ? `translate(${x}px, ${y}px)` : '';
+  const o = rec.enterO?.value ?? 1;
+  rec.li.style.opacity = o === 1 ? '' : String(o);
+  const moving = rec.enterO?.moving || rec.enterY?.moving || (rec === shakeRec && shake.moving);
+  rec.li.style.willChange = moving ? 'transform, opacity' : '';
+}
+
+function makeRow(id: string): RowRec {
+  const li = document.createElement('li');
+  li.setAttribute('role', 'option');
+  const ico = document.createElement('div');
+  ico.className = 'ico';
+  const txt = document.createElement('div');
+  txt.className = 'txt';
+  const title = document.createElement('div');
+  title.className = 'title';
+  txt.append(title);
+  const tag = document.createElement('div');
+  tag.className = 'tag';
+  const num = document.createElement('div');
+  num.className = 'num';
+  li.append(ico, txt, tag, num);
+  const rec: RowRec = { id, li, ico, txt, title, tag, num, subKey: '', glyph: '', index: 0, iconRequested: false, enterO: null, enterY: null };
+  li.addEventListener('mousedown', ev => ev.preventDefault()); // jaga fokus di input
+  li.addEventListener('mousemove', () => {
+    if (selected !== rec.index) { selected = rec.index; armed = null; refreshSelection(true); }
+  });
+  li.addEventListener('click', () => { selected = rec.index; void activate('open'); });
+  return rec;
+}
+
+function setText(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+function subtitleOf(r: ItemView, i: number): { key: string; el: HTMLElement | null } {
+  const warning = r.confirm && armed === r.id && i === selected;
+  if (!r.subtitle && !warning) return { key: '', el: null };
+  const text = warning ? (r.confirmText ?? 'Tekan Enter sekali lagi untuk konfirmasi') : r.subtitle!;
   const sub = document.createElement('div');
-  sub.className = 'sub' + (warn ? ' warn' : '');
-  if (warn) sub.textContent = r.confirmText ?? 'Tekan Enter sekali lagi untuk konfirmasi';
-  else { const b = document.createElement('bdi'); b.textContent = r.subtitle!; sub.append(b); }
-  return sub;
+  sub.className = 'sub' + (warning ? ' warn' : '');
+  if (warning) sub.textContent = text;
+  else { const b = document.createElement('bdi'); b.textContent = text; sub.append(b); }
+  return { key: `${warning ? 'w' : 's'}:${text}`, el: sub };
+}
+
+/** Pasang/ganti subjudul baris hanya bila isinya berubah. */
+function syncSubtitle(rec: RowRec, r: ItemView, i: number): void {
+  const { key, el } = subtitleOf(r, i);
+  if (key === rec.subKey) return;
+  rec.subKey = key;
+  const old = rec.txt.querySelector('.sub');
+  if (old && el) old.replaceWith(el);
+  else if (old) old.remove();
+  else if (el) rec.txt.append(el);
+}
+
+function updateRow(rec: RowRec, r: ItemView, i: number): void {
+  rec.index = i;
+  rec.li.id = `r${i}`;
+  const cls = `row ${r.category}` + (i === selected ? ' sel' : '');
+  if (rec.li.className !== cls) rec.li.className = cls;
+  rec.li.setAttribute('aria-selected', String(i === selected));
+  const glyph = r.glyph ?? GLYPH[r.category];
+  if (glyph !== rec.glyph && !rec.ico.querySelector('img')) { rec.glyph = glyph; rec.ico.textContent = glyph; }
+  if (r.hasIcon && !rec.iconRequested) {
+    rec.iconRequested = true;
+    void api.icon(r.id).then(url => {
+      if (!url || !rec.li.isConnected) return;
+      const img = document.createElement('img');
+      img.alt = '';
+      img.onload = () => img.classList.add('in');
+      img.src = url;
+      rec.ico.replaceChildren(img);
+    });
+  }
+  setText(rec.title, r.title);
+  syncSubtitle(rec, r, i);
+  setText(rec.tag, TAGS[r.category]);
+  setText(rec.num, i < 9 ? `Alt+${i + 1}` : '');
+}
+
+/** Baris yang hilang langsung dihapus (tanpa animasi keluar) supaya tetap terasa cepat. */
+function dropRow(rec: RowRec): void {
+  rec.enterO?.stop();
+  rec.enterY?.stop();
+  if (rec === shakeRec) stopShake();
+  rec.li.remove();
 }
 
 function render(): void {
-  list.replaceChildren(...results.map((r, i) => {
-    const li = document.createElement('li');
-    li.className = `row ${r.category}` + (i === selected ? ' sel' : '');
-    li.id = `r${i}`;
-    li.setAttribute('role', 'option');
-    li.setAttribute('aria-selected', String(i === selected));
+  const next = new Map<string, RowRec>();
+  const fresh: RowRec[] = [];
+  results.forEach((r, i) => {
+    const dup = next.has(r.id); // id ganda (seharusnya tidak terjadi) tetap mendapat elemennya sendiri
+    let rec = dup ? undefined : rows.get(r.id);
+    if (!rec) { rec = makeRow(r.id); fresh.push(rec); }
+    next.set(dup ? `${r.id}#${i}` : r.id, rec);
+    updateRow(rec, r, i);
+  });
+  const kept = new Set(next.values());
+  for (const rec of rows.values()) if (!kept.has(rec)) dropRow(rec);
+  rows.clear();
+  for (const [k, rec] of next) rows.set(k, rec);
 
-    const ico = document.createElement('div');
-    ico.className = 'ico';
-    ico.textContent = r.glyph ?? GLYPH[r.category];
-    if (r.hasIcon) {
-      void api.icon(r.id).then(url => {
-        if (!url || !li.isConnected) return;
-        const img = document.createElement('img');
-        img.alt = '';
-        img.onload = () => img.classList.add('in');
-        img.src = url;
-        ico.replaceChildren(img);
-      });
-    }
+  // Susun urutan DOM; baris yang sudah di tempatnya tidak disentuh.
+  [...kept].sort((a, b) => a.index - b.index).forEach((rec, i) => {
+    if (list.children[i] !== rec.li) list.insertBefore(rec.li, list.children[i] ?? null);
+  });
 
-    const txt = document.createElement('div');
-    txt.className = 'txt';
-    const title = document.createElement('div');
-    title.className = 'title';
-    title.textContent = r.title;
-    txt.append(title);
-    const sub = subtitleOf(r, i);
-    if (sub) txt.append(sub);
+  // Hanya baris yang benar-benar baru yang masuk dengan animasi (bertahap, maks. 6 baris pertama).
+  if (animating()) {
+    fresh.slice(0, ROW_STAGGER_MAX).forEach((rec, k) => {
+      const apply = () => applyRow(rec);
+      rec.enterO = new Spring(0, TWEEN_ONLY, apply);
+      rec.enterY = new Spring(ROW_IN_Y, TWEEN_ONLY, apply);
+      const delay = k * ROW_STAGGER_MS;
+      rec.enterO.tween(1, ROW_IN_MS, easeOut, { delay });
+      rec.enterY.tween(0, ROW_IN_MS, easeOut, { delay });
+    });
+  }
 
-    const tag = document.createElement('div');
-    tag.className = 'tag';
-    tag.textContent = TAGS[r.category];
-    const num = document.createElement('div');
-    num.className = 'num';
-    num.textContent = i < 9 ? `Alt+${i + 1}` : '';
-
-    li.append(ico, txt, tag, num);
-    li.addEventListener('mousedown', ev => ev.preventDefault()); // jaga fokus di input
-    li.addEventListener('mousemove', () => { if (selected !== i) { selected = i; armed = null; refreshSelection(true); } });
-    li.addEventListener('click', () => { selected = i; void activate('open'); });
-    return li;
-  }));
   updateSelectionClasses();
   renderKeys();
   layout();
@@ -181,17 +393,16 @@ function render(): void {
 }
 
 /** Pindah pilihan tanpa membangun ulang daftar (sorotan bergeser halus). */
-function refreshSelection(slide: boolean): void {
+function refreshSelection(slide: boolean, step = false): void {
+  if (shakeRec && (armed === null || shakeRec.index !== selected)) stopShake();
   // Subjudul peringatan hanya untuk baris yang sedang dikonfirmasi.
-  list.querySelectorAll('.sub.warn').forEach(s => {
-    const li = s.closest('.row') as HTMLElement;
-    const i = Number(li.id.slice(1));
-    const fresh = subtitleOf(results[i]!, i);
-    if (fresh) s.replaceWith(fresh); else s.remove();
-  });
+  for (const rec of rows.values()) {
+    const r = results[rec.index];
+    if (r && (rec.subKey.startsWith('w:') || (r.confirm && armed === r.id))) syncSubtitle(rec, r, rec.index);
+  }
   updateSelectionClasses();
   renderKeys();
-  placeHighlight(slide);
+  placeHighlight(slide, step);
 }
 
 // ------------------------------------------------------------ pencarian & aksi
@@ -215,7 +426,7 @@ function queueSearch(immediate = false): void {
 async function activate(mode: ActivateMode): Promise<void> {
   const r = results[selected];
   if (!r) return;
-  if (mode === 'open' && r.confirm && armed !== r.id) { armed = r.id; refreshSelection(false); rearmWarning(r); return; }
+  if (mode === 'open' && r.confirm && armed !== r.id) { armed = r.id; refreshSelection(false); warn(r); return; }
   if (mode === 'reveal' && !r.canReveal) return;
   if (mode === 'copy' && !r.canCopy) return;
   if (mode === 'delete' && !r.canDelete) return;
@@ -227,13 +438,13 @@ async function activate(mode: ActivateMode): Promise<void> {
   }
 }
 
-/** Tampilkan teks peringatan pada baris yang baru "dipersenjatai". */
-function rearmWarning(r: ItemView): void {
-  const li = $(`r${selected}`);
-  const old = li?.querySelector('.sub');
-  const fresh = subtitleOf(r, selected);
-  if (!li || !fresh) return;
-  if (old) old.replaceWith(fresh); else li.querySelector('.txt')!.append(fresh);
+/** Baris yang baru "dipersenjatai" bergetar sekali (impuls ke spring translateX), lalu diam di 0. */
+function warn(r: ItemView): void {
+  const rec = rows.get(r.id);
+  if (!rec || !animating()) return;
+  stopShake();
+  shakeRec = rec;
+  shake.kick(SHAKE_KICK);
 }
 
 function move(delta: number): void {
@@ -241,7 +452,7 @@ function move(delta: number): void {
   selected = (selected + delta + results.length) % results.length;
   armed = null;
   // Melompat dari ujung ke ujung tidak digeser (terlalu jauh), sisanya bergeser halus.
-  refreshSelection(Math.abs(delta) === 1 && !(selected === 0 && delta > 0) && !(selected === results.length - 1 && delta < 0));
+  refreshSelection(Math.abs(delta) === 1 && !(selected === 0 && delta > 0) && !(selected === results.length - 1 && delta < 0), true);
 }
 
 function cycleFilter(dir: 1 | -1): void {
@@ -289,56 +500,78 @@ document.addEventListener('mouseleave', () => { if (mouseOver !== false) { mouse
 
 // ------------------------------------------------------------ siklus buka/tutup
 
+/** Sedang memainkan animasi menutup (dan belum disembunyikan). */
+let closing = false;
+/** Naik setiap kali dibuka/disembunyikan; menggugurkan penyelesaian penutupan yang tertunda. */
+let closeToken = 0;
+
 function resetState(): void {
   window.clearTimeout(timer);
+  seq++; // gugurkan pencarian yang masih berjalan agar tidak me-render selagi tersembunyi
   input.value = '';
   filter = 'all';
   selected = 0;
   armed = null;
   results = [];
+  for (const rec of rows.values()) dropRow(rec);
+  rows.clear();
   list.replaceChildren();
   renderFilter();
-  layout();
+  scroller.style.height = '0px';
+  resH.snap(0);
   placeHighlight(false);
 }
 
-/** Pasang keadaan tanpa transisi (mis. mengembalikan kartu ke posisi awal saat tersembunyi). */
-function instant(fn: () => void): void {
-  document.body.classList.add('no-anim');
-  fn();
-  void card.offsetWidth;
-  if (animating()) document.body.classList.remove('no-anim');
+function syncMotionClass(): void {
+  document.body.classList.toggle('no-anim', !animating());
 }
 
 api.onShow(opts => {
   animations = opts.animations;
+  visible = true;
+  syncMotionClass();
   mouseOver = null;
-  instant(() => {
-    card.classList.remove('closing');
-    // Dengan animasi: mulai dari keadaan tertutup lalu bertransisi masuk. Tanpa animasi: langsung tampil.
-    card.classList.toggle('closed', animating());
-  });
+  closeToken++;
+  const reopening = closing;
+  closing = false;
+  if (!animating()) {
+    settleAll();
+    cardY.snap(0); cardS.snap(1); cardO.snap(1);
+  } else {
+    // Dibuka lagi saat sedang menutup: lanjut dari posisi sekarang. Selain itu mulai dari keadaan tertutup.
+    if (!reopening) { cardY.snap(CARD_FROM_Y); cardS.snap(CARD_FROM_SCALE); cardO.snap(0); }
+    cardY.to(0, CARD_OPEN);
+    cardS.to(1, CARD_SCALE);
+    cardO.tween(1, CARD_FADE_IN_MS, easeOut);
+  }
+  // Animasi tidak menunda apa pun: input fokus dan pencarian jalan seketika.
   input.focus();
   queueSearch(true);
-  // Dua frame: pastikan keadaan "closed" sudah tergambar sebelum transisi masuk dimulai.
-  requestAnimationFrame(() => requestAnimationFrame(() => card.classList.remove('closed')));
 });
 
 api.onAnimateOut(() => {
   if (!animating()) { api.hidden(); return; }
-  card.classList.add('closing');
+  closing = true;
+  const token = ++closeToken;
   let done = false;
-  const finish = () => { if (!done) { done = true; api.hidden(); } };
-  card.addEventListener('transitionend', e => { if (e.propertyName === 'opacity') finish(); }, { once: true });
-  window.setTimeout(finish, 140);
+  const finish = () => {
+    if (done || token !== closeToken) return;
+    done = true;
+    api.hidden();
+  };
+  cardO.tween(0, CARD_CLOSE_MS, easeIn, { done: finish });
+  cardS.tween(CARD_CLOSE_SCALE, CARD_CLOSE_MS, easeIn);
+  window.setTimeout(finish, CLOSE_FALLBACK_MS);
 });
 
 api.onHidden(() => {
-  instant(() => {
-    card.classList.remove('closing');
-    card.classList.add('closed');
-    resetState();
-  });
+  visible = false;
+  closing = false;
+  closeToken++;
+  // Tidak boleh ada rAF selagi tersembunyi: semua gerakan dihentikan dan kartu disiapkan transparan.
+  settleAll();
+  cardY.snap(0); cardS.snap(1); cardO.snap(0);
+  resetState();
 });
 
 api.onRefresh(() => {
@@ -349,7 +582,10 @@ api.onStatus(s => {
   statusEl.textContent = s.indexing ? 'Mengindeks…' : `${s.files.toLocaleString('id-ID')} file · ${s.apps} aplikasi`;
 });
 
-if (!animating()) document.body.classList.add('no-anim');
+// Windows "Animation effects" dimatikan saat Kilat berjalan: hentikan semua gerakan seketika.
+reducedMotion.addEventListener('change', () => { syncMotionClass(); if (!animating()) settleAll(); });
+
+syncMotionClass();
 renderFilter();
 renderKeys();
 queueSearch(true);

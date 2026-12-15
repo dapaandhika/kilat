@@ -1,7 +1,7 @@
 {
   "name": "kilat",
   "productName": "Kilat",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Pencari & peluncur keyboard-only ala Spotlight untuk Windows",
   "main": "dist/main/main.js",
   "private": true,

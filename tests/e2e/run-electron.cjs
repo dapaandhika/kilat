@@ -155,6 +155,79 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     assert.equal(await sw.evaluate(() => typeof require), 'undefined');
     await sw.close();
 
+    // --- Animasi spring: penghitung rAF di halaman peluncur.
+    // Setelah ada jendela banner & pengaturan, urutan getAllWindows() tidak lagi pasti: cari peluncur lewat URL-nya.
+    const visible = () => app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/renderer/index.html')).isVisible());
+    await win.evaluate(() => {
+      window.__raf = 0;
+      const raf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = cb => { window.__raf++; return raf(cb); };
+    });
+    const rafCount = () => win.evaluate(() => window.__raf);
+
+    // Spam buka/tutup 10× dengan jeda acak 0–150 ms (termasuk membuka lagi saat sedang menutup).
+    for (let i = 0; i < 10; i++) {
+      if (i % 2 === 0) await app.evaluate(({ app }) => app.emit('second-instance'));
+      else await win.keyboard.press('Escape');
+      await sleep(Math.floor(Math.random() * 150));
+    }
+    await sleep(400);
+    assert.equal(await visible(), false, 'aksi terakhir (Esc) → tersembunyi');
+    const hiddenRaf = await rafCount();
+    await sleep(300);
+    assert.equal(await rafCount(), hiddenRaf, 'tidak ada rAF selagi tersembunyi');
+    await app.evaluate(({ app }) => app.emit('second-instance'));
+    await sleep(600);
+    assert.equal(await visible(), true);
+    assert.ok(['', '1'].includes(await win.$eval('#card', e => e.style.opacity)), 'kartu terbuka penuh');
+    assert.equal(await win.$eval('#card', e => e.style.transform), '', 'kartu diam tanpa transform');
+    assert.equal(await win.evaluate(() => document.activeElement.id), 'q');
+    const idleRaf = await rafCount();
+    await sleep(300);
+    assert.equal(await rafCount(), idleRaf, 'tidak ada rAF saat semua spring diam');
+
+    // Mengetik cepat lalu menghapus semua: daftar tetap konsisten.
+    await win.keyboard.type('laporan keuangan', { delay: 15 });
+    await win.waitForFunction(() => document.querySelector('.row .title')?.textContent === 'Laporan Keuangan 2024.xlsx');
+    for (let i = 0; i < 'laporan keuangan'.length; i++) await win.keyboard.press('Backspace', { delay: 10 });
+    await sleep(500);
+    assert.equal(await win.inputValue('#q'), '');
+    const rowIds = await win.$$eval('#list .row', els => els.map(e => e.id));
+    assert.deepEqual(rowIds, rowIds.map((_, i) => `r${i}`), 'urutan id baris rapi setelah rekonsiliasi');
+    assert.ok(await win.$$eval('#list .row', els => els.every(e => e.style.opacity === '' && e.style.transform === '')), 'baris diam tanpa gaya inline');
+
+    // Tiga banner timer berturut-turut (banner "teh" sebelumnya bisa masih tampil; maksimal 3).
+    for (const label of ['a', 'b', 'c']) {
+      // Enter sebelumnya menutup peluncur (beranimasi); tunggu benar-benar tersembunyi lalu buka lagi.
+      for (let i = 0; i < 20 && await visible(); i++) await sleep(50);
+      await app.evaluate(({ app }) => app.emit('second-instance'));
+      await sleep(150);
+      await win.fill('#q', `timer 1s ${label}`);
+      await win.waitForFunction(() => document.querySelector('.row.sel')?.classList.contains('timer'), null, { timeout: 3000 });
+      await win.keyboard.press('Enter');
+      await sleep(100);
+    }
+    let bp = null;
+    for (let i = 0; i < 40 && !bp; i++) { await sleep(100); bp = app.windows().find(w => w.url().includes('banner')); }
+    assert.ok(bp, 'halaman banner ada');
+    await bp.waitForFunction(() => [...document.querySelectorAll('#stack .msg .title')].filter(e => /^Waktunya: [abc]$/.test(e.textContent)).length === 3, null, { timeout: 5000 })
+      .catch(async () => { throw new Error('3 banner tidak muncul: ' + JSON.stringify(await bp.$$eval('#stack .msg', els => els.map(e => e.textContent)))); });
+    await sleep(400); // banner lama yang terdorong keluar (maks. 3) selesai beranimasi
+    assert.equal(await bp.$$eval('#stack .msg', els => els.length), 3, 'maksimal 3 banner');
+    // Tutup semua dengan klik; jendela banner lalu disembunyikan.
+    for (let i = 0; i < 3; i++) {
+      await bp.click('#stack .msg:not([style*="absolute"])');
+      await sleep(80);
+    }
+    let bannerHidden = false;
+    for (let i = 0; i < 30 && !bannerHidden; i++) {
+      await sleep(100);
+      bannerHidden = await app.evaluate(({ BrowserWindow }) => !BrowserWindow.getAllWindows().find(x => x.webContents.getURL().includes('banner'))?.isVisible());
+    }
+    assert.ok(bannerHidden, 'jendela banner tersembunyi setelah semua ditutup');
+    assert.equal(await bp.$$eval('#stack .msg', els => els.length), 0);
+
     // Konfigurasi default dan cache indeks tertulis di folder userData.
     assert.ok(fs.existsSync(path.join(userData, 'config.json')), 'config.json dibuat');
     assert.ok(fs.existsSync(path.join(userData, 'index-cache.json')), 'cache indeks dibuat');

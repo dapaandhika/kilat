@@ -32,6 +32,11 @@ function mockLauncher() {
   const norm = r => ({ confirm: false, canReveal: false, canCopy: false, canDelete: false, hasIcon: false, ...r });
   let clips = CLIPS.slice();
   window.__calls = [];
+  // Hitung requestAnimationFrame untuk memastikan loop animasi berhenti saat diam.
+  window.__raf = 0;
+  const raf = window.requestAnimationFrame.bind(window);
+  // Hanya rAF dari bundel Kilat yang dihitung (waitForFunction Playwright juga memakai rAF).
+  window.requestAnimationFrame = f => { if (/renderer\.js/.test(new Error().stack)) window.__raf++; return raf(f); };
   const cb = {};
   window.kilat = {
     async search(query, filter, seq) {
@@ -44,6 +49,7 @@ function mockLauncher() {
       else if (q.startsWith('timer')) res = [{ id: 'timer:new', category: 'timer', title: 'Mulai timer 10 menit — teh', subtitle: 'Enter untuk memulai · berbunyi pukul 14.32', verb: 'mulai' }];
       else if (q.startsWith('100 usd')) res = [{ id: 'calc:fx', category: 'calc', title: 'Rp 1.623.450', subtitle: 'US$ 100 → IDR · 1 USD = Rp 16.234,5 · kurs 2 jam lalu', canCopy: true, verb: 'salin' }];
       else if (!q) res = DATA.slice(0, 2);
+      else if (q === 'banyak') res = Array.from({ length: 9 }, (_, i) => ({ id: `file:b${i}`, category: 'file', title: `Berkas ${i + 1}.txt`, subtitle: `C:\\Data\\Berkas ${i + 1}.txt`, verb: 'buka' }));
       else if (q === '12*8') res = [{ id: 'calc:1', category: 'calc', title: '96', subtitle: '12*8 · Enter untuk menyalin', canCopy: true, verb: 'salin' }];
       else if (q.startsWith('>')) res = DATA.filter(d => d.category === 'command');
       else res = DATA.filter(d => d.title.toLowerCase().includes(q) || d.category === 'web');
@@ -153,9 +159,7 @@ async function launcher(browser, scheme) {
   // --- Sorotan pilihan bergeser halus.
   assert.equal(await hlY(), 0);
   await page.keyboard.press('ArrowDown');
-  await sleep(30);
-  const yMid = await hlY();
-  assert.ok(yMid > 0 && yMid < 48, `sorotan sedang bergeser (${yMid})`);
+  await page.waitForFunction(() => { const y = new DOMMatrix(getComputedStyle(document.getElementById('hl')).transform).m42; return y > 0 && y < 48; }, null, { timeout: 2000 });
   await settle();
   assert.equal(await hlY(), 48);
   assert.equal(await selected(), 'YouTube - Google Chrome');
@@ -256,6 +260,158 @@ async function launcher(browser, scheme) {
   await page.evaluate(() => window.__animateOut());
   assert.ok((await calls()).filter(c => c[0] === 'hidden').length >= 2, 'tanpa animasi langsung selesai');
   await page.evaluate(() => { window.__hidden(); window.__show(); });
+  await settle();
+
+  // ===================== Animasi spring =====================
+  const rafCount = () => page.evaluate(() => window.__raf);
+  const cardOpacity = async () => Number(await page.$eval('#card', e => getComputedStyle(e).opacity));
+  const rowEl = title => page.evaluateHandle(t => [...document.querySelectorAll('.row')].find(r => r.querySelector('.title').textContent === t), title);
+
+  // --- Rekonsiliasi: baris dengan id sama DIPAKAI ULANG; hanya baris baru yang masuk dengan animasi.
+  await page.fill('#q', 'chro');
+  await page.waitForFunction(() => document.querySelectorAll('.row').length === 4);
+  await settle();
+  await page.evaluate(() => { window.__keep = [...document.querySelectorAll('.row')].find(r => r.querySelector('.title').textContent === 'Google Chrome'); window.__keep.__tag = 1; });
+  for (const q of ['chrom', 'chrome', 'google']) {
+    await page.fill('#q', q);
+    await sleep(40);
+    const same = await page.evaluate(() => {
+      const r = [...document.querySelectorAll('.row')].find(x => x.querySelector('.title').textContent === 'Google Chrome');
+      return r === window.__keep && r.__tag === 1 && r.style.opacity === '' && r.style.transform === '';
+    });
+    assert.ok(same, `baris "Google Chrome" dipakai ulang tanpa animasi ulang (${q})`);
+  }
+  await page.fill('#q', 'visual');
+  await page.waitForFunction(() => [...document.querySelectorAll('.row .title')].some(e => e.textContent === 'Visual Studio Code'));
+  const enter = await (await rowEl('Visual Studio Code')).evaluate(e => Number(e.style.opacity || 1));
+  assert.ok(enter < 1, `baris baru beranimasi masuk (opacity ${enter})`);
+  const webKept = await (await rowEl('Cari di web: chrome')).evaluate(e => e.style.opacity);
+  assert.equal(webKept, '', 'baris lama (web) tidak beranimasi ulang');
+  await settle();
+  assert.deepEqual(await (await rowEl('Visual Studio Code')).evaluate(e => [e.style.opacity, e.style.transform, e.style.willChange]), ['', '', '']);
+
+  // --- Loop rAF berhenti saat semua spring diam.
+  let r0 = await rafCount();
+  await sleep(250);
+  assert.equal(await rafCount(), r0, 'tidak ada rAF saat diam');
+
+  // --- Panah ditahan: sorotan tidak tertinggal lebih dari 1 baris.
+  await page.fill('#q', 'banyak');
+  await page.waitForFunction(() => document.querySelectorAll('.row').length === 9);
+  await settle();
+  for (let i = 1; i <= 8; i++) {
+    await page.keyboard.press('ArrowDown');
+    await sleep(33);
+    const y = await hlY();
+    assert.ok(Math.abs(y - i * 48) <= 48, `langkah ${i}: sorotan ${y} vs target ${i * 48}`);
+  }
+  await settle();
+  assert.equal(await hlY(), 8 * 48);
+  await page.keyboard.press('ArrowDown'); // berputar ke atas: lompat, tanpa animasi
+  assert.equal(await hlY(), 0, 'wrap-around melompat seketika');
+  await page.keyboard.press('PageDown');
+  await settle();
+  assert.equal(await hlY(), 4 * 48, 'PageDown');
+
+  // --- Gulir ikut spring (jendela pendek: 5 baris terlihat).
+  await page.setViewportSize({ width: 680, height: 400 });
+  await page.fill('#q', '');
+  await page.fill('#q', 'banyak');
+  await page.waitForFunction(() => document.querySelectorAll('.row').length === 9);
+  await settle();
+  assert.equal(await page.$eval('#scroller', e => e.clientHeight), 240);
+  for (let i = 0; i < 6; i++) { await page.keyboard.press('ArrowDown'); await sleep(33); }
+  const midScroll = await page.$eval('#scroller', e => e.scrollTop);
+  assert.ok(midScroll > 0, `daftar ikut tergulir (${midScroll})`);
+  await settle();
+  assert.equal(await page.$eval('#scroller', e => Math.round(e.scrollTop)), 7 * 48 - 240);
+  assert.equal(await page.$eval('#scroller', e => getComputedStyle(e).scrollBehavior), 'auto');
+  await page.setViewportSize({ width: 680, height: 640 });
+  await page.fill('#q', 'chrome');
+  await page.waitForFunction(() => document.querySelectorAll('.row').length === 4);
+  await settle();
+
+  // --- Chip filter: lebar mengikuti label baru dengan spring, lalu kembali ke lebar alami (width '').
+  const wSemua = await page.$eval('#filter', e => e.getBoundingClientRect().width);
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(w => { const e = document.getElementById('filter'); return e.style.width !== '' && Math.abs(e.getBoundingClientRect().width - w) > 1; }, wSemua, { timeout: 2000 });
+  const wMid = await page.$eval('#filter', e => [e.style.width, e.getBoundingClientRect().width]);
+  await settle();
+  await sleep(250);
+  const wApl = await page.$eval('#filter', e => e.getBoundingClientRect().width);
+  assert.notEqual(wMid[0], '', 'lebar chip sedang dianimasikan');
+  assert.ok(wMid[1] > Math.min(wSemua, wApl) && wMid[1] < Math.max(wSemua, wApl), `lebar di tengah (${wSemua} → ${wMid[1]} → ${wApl})`);
+  assert.equal(await page.$eval('#filter', e => e.style.width), '');
+  await page.keyboard.press('Shift+Tab');
+  await page.waitForFunction(() => document.getElementById('filter-label').textContent === 'Semua');
+
+  // --- Peringatan konfirmasi: baris (dan sorotan) bergetar sekali, lalu diam di 0.
+  await page.fill('#q', 'kill chrome');
+  await page.waitForFunction(() => document.querySelector('.row.sel .title')?.textContent === 'Tutup paksa Chrome');
+  await settle();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => Math.abs(new DOMMatrix(getComputedStyle(document.querySelector('.row.sel')).transform).m41) > 0.5, null, { timeout: 2000 });
+  // Ukur keduanya dalam satu evaluate sinkron, supaya tidak ada frame yang lewat di antaranya.
+  const [shakeX, hlX] = await page.evaluate(() => ['.row.sel', '#hl'].map(sel => new DOMMatrix(getComputedStyle(document.querySelector(sel)).transform).m41));
+  assert.ok(Math.abs(shakeX) > 0.5 && shakeX === hlX, `baris & sorotan bergetar bersama (${shakeX}, ${hlX})`);
+  await sleep(450);
+  assert.equal(await page.$eval('.row.sel', e => e.style.transform), '', 'getaran selesai ≤ ~0,5 s');
+  assert.match(await page.$eval('.row.sel .sub', e => e.textContent), /menutup paksa/);
+  await page.keyboard.press('ArrowUp');
+
+  // --- Dibuka lagi saat sedang menutup: lanjut dari posisi sekarang, tidak ada "hidden".
+  await reset();
+  await page.evaluate(() => window.__animateOut());
+  await sleep(50);
+  const [before, after] = await page.evaluate(() => {
+    const op = () => Number(getComputedStyle(document.getElementById('card')).opacity);
+    const b = op();
+    window.__show();
+    return [b, op()];
+  });
+  assert.ok(before > 0 && before < 1 && after === before, `tidak di-reset ke 0 (${before} → ${after})`);
+  await sleep(250);
+  assert.equal((await calls()).filter(c => c[0] === 'hidden').length, 0, 'penutupan dibatalkan');
+  assert.equal(await cardOpacity(), 1);
+  assert.equal(await page.$eval('#card', e => e.style.transform), '', 'kartu kembali ke keadaan statis');
+
+  // --- Spam buka/tutup: keadaan akhir konsisten.
+  for (let i = 0; i < 8; i++) {
+    await page.evaluate(() => window.__animateOut());
+    await sleep(Math.floor(Math.random() * 60));
+    await page.evaluate(() => window.__show());
+    await sleep(Math.floor(Math.random() * 60));
+  }
+  await sleep(700);
+  assert.equal(await cardOpacity(), 1);
+  assert.equal(await page.$eval('#card', e => e.style.transform), '');
+  r0 = await rafCount();
+  await sleep(200);
+  assert.equal(await rafCount(), r0, 'tidak ada rAF setelah spam buka/tutup');
+
+  // --- Tersembunyi: tidak ada rAF sama sekali.
+  await reset();
+  await page.evaluate(() => window.__animateOut());
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'hidden'));
+  await page.evaluate(() => window.__hidden());
+  r0 = await rafCount();
+  await sleep(250);
+  assert.equal(await rafCount(), r0, 'tidak ada rAF selagi tersembunyi');
+
+  // --- Animasi dimatikan di pengaturan: semuanya instan, tanpa rAF.
+  await page.evaluate(() => window.__show({ animations: false }));
+  r0 = await rafCount();
+  await page.keyboard.type('chrome');
+  await page.waitForFunction(() => document.querySelectorAll('.row').length === 4);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await hlY(), 48, 'sorotan langsung di tempat');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.$eval('#filter', e => e.style.width), '');
+  await page.keyboard.press('Shift+Tab');
+  await sleep(150);
+  assert.equal(await rafCount(), r0, 'tanpa animasi: tidak ada rAF');
+  assert.ok(await page.evaluate(() => document.body.classList.contains('no-anim')));
+  await page.evaluate(() => { window.__animateOut(); window.__hidden(); window.__show(); });
   await settle();
 
   // --- Teks dari hasil tidak pernah ditafsirkan sebagai HTML.
@@ -367,8 +523,39 @@ async function settings(browser, scheme) {
   await ctx.close();
 }
 
+/** Windows "Animation effects" mati (prefers-reduced-motion): semua instan, tanpa rAF. */
+async function reducedMotion(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 680, height: 640 }, reducedMotion: 'reduce' });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  await page.addInitScript(mockLauncher);
+  await page.goto(launcherUrl);
+  await page.waitForSelector('.row');
+  await page.evaluate(() => window.__show());
+  assert.equal(await page.$eval('#card', e => getComputedStyle(e).opacity), '1');
+  await page.keyboard.type('chrome');
+  await page.waitForFunction(() => document.querySelectorAll('.row').length === 4);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.$eval('#hl', e => new DOMMatrix(getComputedStyle(e).transform).m42), 48);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.$eval('#filter', e => e.style.width), '');
+  await page.keyboard.press('Shift+Tab');
+  await page.fill('#q', 'kill chrome');
+  await page.waitForFunction(() => document.querySelector('.row.sel .title')?.textContent === 'Tutup paksa Chrome');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.$eval('.row.sel', e => e.style.transform), '');
+  await page.evaluate(() => window.__animateOut());
+  assert.ok(await page.evaluate(() => window.__calls.some(c => c[0] === 'hidden')), 'menutup seketika');
+  assert.equal(await page.evaluate(() => window.__raf), 0, 'tidak ada rAF sama sekali');
+  assert.ok(await page.evaluate(() => document.body.classList.contains('no-anim')));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
+  await reducedMotion(browser);
   for (const scheme of ['dark', 'light']) {
     await launcher(browser, scheme);
     await settings(browser, scheme);

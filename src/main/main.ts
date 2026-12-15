@@ -89,7 +89,7 @@ function init(): void {
   timers = new TimerManager(path.join(userData, 'timers.json'), onTimer);
   rates = new RatesStore(path.join(userData, 'rates.json'));
   rates.load();
-  banner = new Banner(DIST);
+  banner = new Banner(DIST, () => config.animations);
   files.replaceAll(loadCache(path.join(userData, 'index-cache.json')));
 
   createWindow();
