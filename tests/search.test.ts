@@ -80,19 +80,26 @@ describe('search', () => {
     const after = search('lap', 'all', d).filter(i => i.category === 'file');
     expect(after[0]!.id).toBe(last.id);
   });
-  it('kotak kosong menampilkan item yang sering dipakai', () => {
+  it('kotak kosong di Semua tidak menampilkan apa pun (ala Spotlight)', () => {
     const d = setup();
+    d.usage.record(search('chrome', 'all', d)[0]!);
     expect(search('', 'all', d)).toEqual([]);
-    const chrome = search('chrome', 'all', d)[0]!;
-    d.usage.record(chrome);
-    expect(search('', 'all', d)[0]!.title).toBe('Google Chrome');
+    expect(search('   ', 'all', d)).toEqual([]);
+  });
+  it('kategori tanpa kueri menampilkan isinya', () => {
+    const d = setup();
+    // Aplikasi: semua, A–Z; yang pernah dipakai naik ke atas.
+    expect(search('', 'app', d).map(i => i.title)).toEqual(['Calculator', 'Google Chrome', 'Visual Studio Code']);
+    d.usage.record(search('code', 'app', d)[0]!);
+    expect(search('', 'app', d)[0]!.title).toBe('Visual Studio Code');
     expect(search('', 'command', d).length).toBeGreaterThan(3);
   });
-  it('item terakhir dipakai yang file-nya sudah hilang disembunyikan', () => {
+  it('kategori File tanpa kueri: file terakhir dibuka, yang hilang disembunyikan', () => {
     const d = setup();
+    expect(search('', 'file', d)[0]!.id).toBe('hint:file');
     const file = search('lapkeu', 'all', d)[0]!;
     d.usage.record(file);
-    expect(search('', 'all', { ...d, exists: () => true })[0]!.id).toBe(file.id);
-    expect(search('', 'all', { ...d, exists: () => false })).toEqual([]);
+    expect(search('', 'file', { ...d, exists: () => true })[0]!.id).toBe(file.id);
+    expect(search('', 'file', { ...d, exists: () => false })[0]!.id).toBe('hint:file');
   });
 });

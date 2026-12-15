@@ -72,10 +72,13 @@ function bindInputs(): void {
   updateDependents();
 }
 
-/** Baris turunan (mis. "simpan riwayat") nonaktif bila fitur induknya mati. */
+/** Baris turunan (mis. "simpan riwayat") nonaktif bila fitur induknya mati; bagian khusus gaya hanya tampil untuk gayanya. */
 function updateDependents(): void {
   for (const row of document.querySelectorAll<HTMLElement>('[data-needs]')) {
     row.classList.toggle('off', getPath(cfg, row.dataset.needs!) !== true);
+  }
+  for (const box of document.querySelectorAll<HTMLElement>('[data-needs-style]')) {
+    box.hidden = cfg.style !== box.dataset.needsStyle;
   }
 }
 
@@ -174,6 +177,84 @@ function bindHotkey(): void {
     if (preset.value) void setHotkey(preset.value);
     preset.value = '';
   });
+}
+
+// ------------------------------------------------------------ tampilan: kaca & urutan kategori
+
+type Cat = Config['categoryOrder'][number];
+const CAT_LABELS: Record<Cat, { name: string; hint: string }> = {
+  app: { name: 'Aplikasi', hint: 'aplikasi Start Menu & Store' },
+  file: { name: 'File', hint: 'file & folder terindeks' },
+  window: { name: 'Jendela', hint: 'jendela yang sedang terbuka' },
+  clip: { name: 'Clipboard', hint: 'riwayat teks yang disalin' },
+  command: { name: 'Perintah', hint: 'kunci, tidur, restart, matikan, …' },
+};
+
+function bindGlass(): void {
+  const pairs = [['liquid', 'glass-liquid'], ['transparency', 'glass-transparency']] as const;
+  const paint = () => {
+    for (const [k, id] of pairs) {
+      $<HTMLInputElement>(id).value = String(cfg.glass[k]);
+      $(`${id}-v`).textContent = `${cfg.glass[k]}%`;
+    }
+  };
+  for (const [k, id] of pairs) {
+    const r = $<HTMLInputElement>(id);
+    r.addEventListener('input', () => {
+      cfg.glass[k] = Math.max(0, Math.min(100, Math.round(Number(r.value)) || 0));
+      $(`${id}-v`).textContent = `${cfg.glass[k]}%`;
+      scheduleSave();
+    });
+  }
+  $('glass-reset').addEventListener('click', () => { cfg.glass = { ...state.defaults.glass }; paint(); scheduleSave(); });
+  paint();
+}
+
+function renderOrder(focusIdx = -1, focusDir: 'up' | 'down' = 'up'): void {
+  const list = $('cat-order');
+  const n = cfg.categoryOrder.length;
+  list.replaceChildren(...cfg.categoryOrder.map((c, i) => {
+    const move = (d: -1 | 1) => {
+      const j = i + d;
+      if (j < 0 || j >= n) return;
+      [cfg.categoryOrder[i], cfg.categoryOrder[j]] = [cfg.categoryOrder[j]!, cfg.categoryOrder[i]!];
+      renderOrder(j, d < 0 ? 'up' : 'down');
+      $('order-msg').textContent = `${CAT_LABELS[c].name} sekarang Tab+${j + 1}`;
+      $('order-msg').className = 'msg ok';
+      scheduleSave();
+    };
+    const up = el('button', { type: 'button', className: 'icon up', textContent: '▲', title: 'Naikkan' });
+    const down = el('button', { type: 'button', className: 'icon down', textContent: '▼', title: 'Turunkan' });
+    up.setAttribute('aria-label', `Naikkan ${CAT_LABELS[c].name}`);
+    down.setAttribute('aria-label', `Turunkan ${CAT_LABELS[c].name}`);
+    up.disabled = i === 0;
+    down.disabled = i === n - 1;
+    up.addEventListener('click', () => move(-1));
+    down.addEventListener('click', () => move(1));
+    const li = el('li', { className: 'cat' },
+      el('span', { className: 'chord' }, ...keyChips(`Tab+${i + 1}`)),
+      el('span', { className: `cdot c-${c}` }),
+      el('span', { className: 'cname' }, el('b', { textContent: CAT_LABELS[c].name }), el('small', { textContent: CAT_LABELS[c].hint })),
+      el('span', { className: 'btns' }, up, down));
+    li.dataset.cat = c;
+    return li;
+  }));
+  if (focusIdx >= 0) {
+    const li = list.children[focusIdx] as HTMLElement | undefined;
+    // Fokus tetap di tombol yang sama arahnya; bila sudah di ujung, pakai tombol satunya.
+    const btn = li?.querySelector<HTMLButtonElement>(`button.${focusDir}:not(:disabled)`) ?? li?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+    btn?.focus();
+  }
+}
+
+function bindOrder(): void {
+  $('order-reset').addEventListener('click', () => {
+    cfg.categoryOrder = state.defaults.categoryOrder.slice();
+    renderOrder();
+    $('order-msg').textContent = '';
+    scheduleSave();
+  });
+  renderOrder();
 }
 
 // ------------------------------------------------------------ mesin pencari
@@ -392,6 +473,8 @@ async function start(): Promise<void> {
   $('data-dir').textContent = state.dataDir;
   bindInputs();
   bindHotkey();
+  bindGlass();
+  bindOrder();
   bindEngine();
   bindFolders();
   bindShortcuts();

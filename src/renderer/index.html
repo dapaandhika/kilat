@@ -2,19 +2,28 @@
 <html lang="id">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; font-src 'self';" />
   <title>Kilat</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
-<body>
+<body data-style="klasik">
   <main id="card" role="application" aria-label="Kilat">
-    <div id="bar">
-      <svg id="mag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
-      <input id="q" type="text" autocomplete="off" spellcheck="false" autofocus
-             placeholder="Cari aplikasi, file, hitung, atau ketik perintah…" aria-label="Kotak pencarian" aria-controls="list" />
-      <button id="filter" type="button" tabindex="-1" aria-label="Filter (Tab untuk ganti)"><span id="filter-label">Semua</span><kbd>Tab</kbd></button>
+    <div id="top">
+      <div id="bar" class="surf">
+        <div class="gbg" aria-hidden="true"></div>
+        <div id="slot" aria-hidden="true">
+          <svg id="mag" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+          <span id="prompt">C:\KILAT&gt;</span>
+        </div>
+        <div id="chip" aria-hidden="true"><span class="ci" id="chip-ico"></span><span id="chip-lbl"></span></div>
+        <input id="q" type="text" autocomplete="off" spellcheck="false" autofocus
+               placeholder="Cari dengan Kilat" aria-label="Kotak pencarian" aria-controls="list" />
+      </div>
+      <!-- Tombol kategori (Tab+1..5) dibuat oleh renderer.ts sesuai urutan di Pengaturan. -->
+      <div id="ghost" aria-hidden="true"></div>
     </div>
-    <div id="res">
+    <div id="res" class="surf">
+      <div class="gbg" aria-hidden="true"></div>
       <div id="scroller">
         <div id="hl" aria-hidden="true"></div>
         <ul id="list" role="listbox" aria-label="Hasil"></ul>
@@ -24,6 +33,7 @@
         <span id="status"></span>
       </div>
     </div>
+    <div id="fx" aria-hidden="true"></div>
   </main>
   <script src="renderer.js"></script>
 </body>

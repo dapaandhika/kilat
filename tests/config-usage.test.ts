@@ -19,6 +19,23 @@ describe('config', () => {
     expect(c.roots).toEqual([{ path: 'D:\\Data', depth: 8 }, { path: 'E:\\x', depth: 3 }]);
     expect(c.searchEngine).toBe('https://duckduckgo.com/?q={q}');
   });
+  it('gaya, urutan kategori, dan kaca divalidasi', () => {
+    expect(base.style).toBe('klasik');
+    expect(base.categoryOrder).toEqual(['app', 'file', 'window', 'clip', 'command']);
+    expect(base.glass).toEqual({ liquid: 70, transparency: 60 });
+    const ok = mergeConfig(base, { style: 'glass', categoryOrder: ['file', 'app', 'command', 'clip', 'window'], glass: { liquid: 120, transparency: 33.4 } });
+    expect(ok.style).toBe('glass');
+    expect(ok.categoryOrder).toEqual(['file', 'app', 'command', 'clip', 'window']);
+    expect(ok.glass).toEqual({ liquid: 100, transparency: 33 });
+    for (const bad of [['app', 'app', 'file', 'clip', 'window'], ['app', 'file'], ['app', 'file', 'window', 'clip', 'all'], 'app']) {
+      expect(mergeConfig(base, { categoryOrder: bad }).categoryOrder).toEqual(base.categoryOrder);
+    }
+    const junk = mergeConfig(base, { style: 'jelly', glass: { liquid: 'x', transparency: NaN } });
+    expect(junk.style).toBe('klasik');
+    expect(junk.glass).toEqual(base.glass);
+    // salinan, bukan referensi bersama
+    ok.categoryOrder.reverse(); expect(base.categoryOrder[0]).toBe('app');
+  });
   it('membuat file config default bila belum ada', () => {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'kilat-cfg-'));
     const f = path.join(d, 'config.json');

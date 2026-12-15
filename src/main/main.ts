@@ -4,10 +4,10 @@ import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import {
-  app, BrowserWindow, clipboard, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen, shell, Tray,
-  type IpcMainEvent, type IpcMainInvokeEvent,
+  app, BrowserWindow, clipboard, desktopCapturer, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen, shell, Tray,
+  type Display, type IpcMainEvent, type IpcMainInvokeEvent, type Rectangle,
 } from 'electron';
-import { loadConfig, saveConfig, type Config } from './config';
+import { loadConfig, saveConfig, STYLE_LABELS, STYLES, type Config, type Style } from './config';
 import { parseQuery, search } from './search';
 import { UsageStore } from './usage';
 import { FileIndex, loadCache, saveCache } from './indexer/file-index';
@@ -23,8 +23,14 @@ import { Banner } from './banner';
 import { openSettings, type SettingsHost } from './settings';
 import { FILTERS, type Filter, type Item, type ItemView, type Removable } from './types';
 
-const WIDTH = 680;
-const MAX_HEIGHT = 640;
+/** Lebar kartu; jendela lebih besar karena ada margin transparan tempat bayangan memudar (lihat body di styles.css). */
+const CARD_WIDTH = 680;
+const PAD_X = 40;
+const PAD_TOP = 24;
+const WIDTH = CARD_WIDTH + 2 * PAD_X;
+const MAX_HEIGHT = 660;
+/** Batas waktu mengambil potongan layar untuk Liquid Glass; lewat dari ini Kilat tampil dengan kaca pekat. */
+const SNAPSHOT_TIMEOUT_MS = 600;
 const IS_WIN = process.platform === 'win32';
 const DIST = path.join(__dirname, '..');
 
@@ -148,7 +154,7 @@ async function showWindow(): Promise<void> {
     // Hotkey ditekan lagi saat animasi menutup: batalkan penutupan.
     if (hideTimer) clearTimeout(hideTimer);
     hiding = false;
-    win.webContents.send('show', { animations: config.animations });
+    win.webContents.send('show', showOpts(null));
     win.focus();
     return;
   }
@@ -156,19 +162,59 @@ async function showWindow(): Promise<void> {
   if (helper?.isReady) prevHwnd = (await helper.request<number>('fg', '', 80)) ?? 0;
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const wa = display.workArea;
-  const y = Math.round(wa.y + wa.height * 0.18);
-  win.setBounds({
-    x: Math.round(wa.x + (wa.width - WIDTH) / 2), y,
-    width: WIDTH, height: Math.max(200, Math.min(MAX_HEIGHT, wa.y + wa.height - y - 8)),
-  });
+  const y = Math.round(wa.y + wa.height * 0.18) - PAD_TOP;
+  const bounds = {
+    x: Math.round(wa.x + (wa.width - CARD_WIDTH) / 2) - PAD_X, y,
+    width: WIDTH, height: Math.max(200, Math.min(MAX_HEIGHT, wa.y + wa.height - y)),
+  };
+  win.setBounds(bounds);
+  // Liquid Glass: ambil potongan layar di belakang jendela dulu, baru tampil (screenshot tetap normal).
+  const snapshot = config.style === 'glass' ? await captureBehind(bounds, display) : null;
+  if (!win || win.isVisible()) return;
   // Area transparan di sekitar kartu meneruskan klik ke jendela di belakangnya (Windows/macOS).
   if (process.platform !== 'linux') win.setIgnoreMouseEvents(true, { forward: true });
-  win.webContents.send('show', { animations: config.animations });
+  win.webContents.send('show', showOpts(snapshot));
   win.show();
   win.focus();
   sendStatus();
   void refreshWindows();
   refreshRates();
+}
+
+function showOpts(snapshot: string | null) {
+  return {
+    animations: config.animations, style: config.style, order: config.categoryOrder, glass: config.glass, snapshot,
+  };
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise(resolve => {
+    const t = setTimeout(() => resolve(null), ms);
+    p.then(v => { clearTimeout(t); resolve(v); }, () => { clearTimeout(t); resolve(null); });
+  });
+}
+
+/** Potongan layar seukuran jendela (JPEG data URL) untuk kaca; null bila gagal atau terlalu lama. */
+async function captureBehind(bounds: Rectangle, display: Display): Promise<string | null> {
+  try {
+    // Ukuran DIP sudah cukup: gambar ini akan diburamkan.
+    const sources = await withTimeout(desktopCapturer.getSources({ types: ['screen'], thumbnailSize: display.size }), SNAPSHOT_TIMEOUT_MS);
+    if (!sources?.length) return null;
+    const src = sources.find(s => s.display_id === String(display.id)) ?? (sources.length === 1 ? sources[0] : undefined);
+    if (!src || src.thumbnail.isEmpty()) return null;
+    const ts = src.thumbnail.getSize();
+    const kx = ts.width / display.bounds.width, ky = ts.height / display.bounds.height;
+    const x = Math.max(0, Math.round((bounds.x - display.bounds.x) * kx));
+    const y = Math.max(0, Math.round((bounds.y - display.bounds.y) * ky));
+    const width = Math.min(ts.width - x, Math.round(bounds.width * kx));
+    const height = Math.min(ts.height - y, Math.round(bounds.height * ky));
+    if (width < 8 || height < 8) return null;
+    // Bagian jendela yang keluar dari layar (tepi bawah) diisi warna dari tepi gambar oleh CSS (no-repeat).
+    return `data:image/jpeg;base64,${src.thumbnail.crop({ x, y, width, height }).toJPEG(80).toString('base64')}`;
+  } catch (e) {
+    console.warn('[kilat] potongan layar untuk kaca gagal', e);
+    return null;
+  }
 }
 
 /** Tutup dengan animasi singkat; `immediate` melewati animasi. */
@@ -220,6 +266,10 @@ function trayMenu(): Menu {
   return Menu.buildFromTemplate([
     { label: activeHotkey ? `Buka (${activeHotkey})` : 'Buka (hotkey tidak aktif)', click: () => void showWindow() },
     { label: 'Pengaturan…', click: () => showSettings() },
+    {
+      label: 'Gaya tampilan',
+      submenu: STYLES.map(st => ({ label: STYLE_LABELS[st], type: 'radio' as const, checked: config.style === st, click: () => setStyle(st) })),
+    },
     { type: 'separator' },
     { label: 'Indeks ulang file', click: () => void reindex() },
     { label: 'Muat ulang konfigurasi', click: () => reloadConfig() },
@@ -229,6 +279,13 @@ function trayMenu(): Menu {
 }
 
 function refreshTrayMenu(): void { tray?.setContextMenu(trayMenu()); }
+
+function setStyle(st: Style): void {
+  if (config.style === st) return;
+  const next = { ...config, style: st };
+  saveConfig(configFile, next);
+  applyConfig(next);
+}
 
 function createTray(): void {
   // Di Windows, ICO multi-ukuran tetap tajam di tray pada scaling 125–200%.

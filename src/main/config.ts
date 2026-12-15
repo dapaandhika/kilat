@@ -1,10 +1,33 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_SHORTCUTS, isValidShortcut, type WebShortcut } from './providers/web';
+import type { Filter } from './types';
 
 export interface RootConfig { path: string; depth: number }
 
 export type Theme = 'system' | 'light' | 'dark';
+
+/** Gaya tampilan peluncur. */
+export type Style = 'klasik' | 'glass' | 'aurora' | 'terminal' | 'sketsa';
+export const STYLES: Style[] = ['klasik', 'glass', 'aurora', 'terminal', 'sketsa'];
+export const STYLE_LABELS: Record<Style, string> = {
+  klasik: 'Klasik', glass: 'Liquid Glass', aurora: 'Aurora Kilat', terminal: 'Terminal Retro', sketsa: 'Kertas Sketsa',
+};
+
+/** Kategori yang bisa dipilih dengan Tab+1..5 (urutan = angka). */
+export type Category5 = Exclude<Filter, 'all'>;
+export const DEFAULT_ORDER: Category5[] = ['app', 'file', 'window', 'clip', 'command'];
+
+/** Liquid Glass: kekenyalan animasi dan transparansi kaca, 0–100. */
+export interface GlassTuning { liquid: number; transparency: number }
+export const DEFAULT_GLASS: GlassTuning = { liquid: 70, transparency: 60 };
+
+/** Urutan kategori valid bila berisi kelima kategori tepat sekali; selain itu kembali ke bawaan. */
+export function validOrder(x: unknown): Category5[] | null {
+  if (!Array.isArray(x) || x.length !== DEFAULT_ORDER.length) return null;
+  const set = new Set(x);
+  return set.size === DEFAULT_ORDER.length && DEFAULT_ORDER.every(c => set.has(c)) ? (x as Category5[]).slice() : null;
+}
 
 export interface Features {
   clipboard: boolean;
@@ -33,6 +56,9 @@ export interface Config {
   /** Enter pada riwayat clipboard/emoji langsung menempel ke aplikasi sebelumnya (bukan hanya menyalin). */
   pasteOnEnter: boolean;
   baseCurrency: string;
+  style: Style;
+  categoryOrder: Category5[];
+  glass: GlassTuning;
   features: Features;
   webShortcuts: WebShortcut[];
 }
@@ -69,6 +95,9 @@ export function defaultConfig(home: string): Config {
     animations: true,
     pasteOnEnter: true,
     baseCurrency: 'IDR',
+    style: 'klasik',
+    categoryOrder: DEFAULT_ORDER.slice(),
+    glass: { ...DEFAULT_GLASS },
     features: { ...DEFAULT_FEATURES },
     webShortcuts: DEFAULT_SHORTCUTS.map(s => ({ ...s })),
   };
@@ -80,7 +109,10 @@ function isStr(x: unknown): x is string { return typeof x === 'string' && x.leng
 export function mergeConfig(base: Config, user: unknown): Config {
   if (!user || typeof user !== 'object') return base;
   const u = user as Record<string, unknown>;
-  const out: Config = { ...base, features: { ...base.features }, webShortcuts: base.webShortcuts.map(s => ({ ...s })) };
+  const out: Config = {
+    ...base, features: { ...base.features }, webShortcuts: base.webShortcuts.map(s => ({ ...s })),
+    categoryOrder: base.categoryOrder.slice(), glass: { ...base.glass },
+  };
   if (isStr(u.hotkey) && u.hotkey.length <= 60) out.hotkey = u.hotkey;
   if (typeof u.fallbackHotkey === 'string' && u.fallbackHotkey.length <= 60) out.fallbackHotkey = u.fallbackHotkey; // '' = tanpa cadangan
   if (isStr(u.searchEngine) && u.searchEngine.includes('{q}') && /^https?:\/\//i.test(u.searchEngine)) {
@@ -105,6 +137,16 @@ export function mergeConfig(base: Config, user: unknown): Config {
   if (typeof u.animations === 'boolean') out.animations = u.animations;
   if (typeof u.pasteOnEnter === 'boolean') out.pasteOnEnter = u.pasteOnEnter;
   if (typeof u.baseCurrency === 'string' && /^[A-Z]{3}$/.test(u.baseCurrency)) out.baseCurrency = u.baseCurrency;
+  if (STYLES.includes(u.style as Style)) out.style = u.style as Style;
+  const order = validOrder(u.categoryOrder);
+  if (order) out.categoryOrder = order;
+  if (u.glass && typeof u.glass === 'object') {
+    const g = u.glass as Record<string, unknown>;
+    for (const k of ['liquid', 'transparency'] as const) {
+      const n = Number(g[k]);
+      if (typeof g[k] === 'number' && Number.isFinite(n)) out.glass[k] = Math.round(Math.max(0, Math.min(100, n)));
+    }
+  }
   if (u.features && typeof u.features === 'object') {
     const f = u.features as Record<string, unknown>;
     for (const k of Object.keys(out.features) as Array<keyof Features>) {

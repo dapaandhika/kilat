@@ -13,6 +13,16 @@ export class AppIndex {
   setApps(apps: AppEntry[]): void { this.apps = apps; }
   get size(): number { return this.apps.length; }
 
+  /** Semua aplikasi (untuk kategori Aplikasi saat kotak kosong): yang sering dipakai dulu, lalu A–Z. */
+  list(limit: number, rank: (id: string) => number = () => 0): Item[] {
+    return this.apps
+      .map(a => ({ a, id: `app:${a.kind}:${a.value}` }))
+      .map(x => ({ ...x, r: rank(x.id) }))
+      .sort((x, y) => y.r - x.r || x.a.name.localeCompare(y.a.name, 'id', { sensitivity: 'base' }))
+      .slice(0, limit)
+      .map(({ a, id, r }) => toItem(a, id, 0.5 + r));
+  }
+
   search(query: string, limit: number): Item[] {
     const terms = splitTerms(query);
     if (!terms.length) return [];
@@ -22,17 +32,21 @@ export class AppIndex {
       const s = scoreQuery(terms, a.name.toLowerCase(), a.name);
       if (s >= 0) top.push(s, a);
     }
-    return top.items.map(({ score, value: a }) => ({
-      id: `app:${a.kind}:${a.value}`,
-      category: 'app' as const,
-      title: a.name,
-      subtitle: a.kind === 'uwp' ? 'Aplikasi Microsoft Store' : 'Aplikasi',
-      action: { type: 'launchApp' as const, kind: a.kind, value: a.value },
-      path: a.kind === 'path' ? a.value : undefined,
-      iconPath: a.icon,
-      score,
-    }));
+    return top.items.map(({ score, value: a }) => toItem(a, `app:${a.kind}:${a.value}`, score));
   }
+}
+
+function toItem(a: AppEntry, id: string, score: number): Item {
+  return {
+    id,
+    category: 'app',
+    title: a.name,
+    subtitle: a.kind === 'uwp' ? 'Aplikasi Microsoft Store' : 'Aplikasi',
+    action: { type: 'launchApp', kind: a.kind, value: a.value },
+    path: a.kind === 'path' ? a.value : undefined,
+    iconPath: a.icon,
+    score,
+  };
 }
 
 function* walkLnk(dir: string, depth = 0): Generator<string> {

@@ -72,7 +72,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await sleep(250);
     const bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds());
     const cardH = await win.$eval('#card', e => e.getBoundingClientRect().height);
-    assert.equal(bounds.width, 680);
+    assert.equal(bounds.width, 760, 'kartu 680 px + margin transparan 40 px kiri/kanan untuk bayangan');
+    assert.equal(await win.$eval('#card', e => Math.round(e.getBoundingClientRect().left)), 40);
     assert.ok(cardH > 100 && cardH <= bounds.height, `kartu (${cardH}) muat di jendela (${bounds.height})`);
     assert.equal(await win.$eval('#card', e => getComputedStyle(e).opacity), '1', 'kartu terlihat penuh');
 
@@ -153,7 +154,33 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     assert.equal(saved.theme, 'dark', 'tema tersimpan');
     assert.equal(await app.evaluate(({ nativeTheme }) => nativeTheme.themeSource), 'dark');
     assert.equal(await sw.evaluate(() => typeof require), 'undefined');
+
+    // Gaya Liquid Glass + urutan kategori dari Pengaturan → dipakai saat Kilat dibuka berikutnya.
+    await sw.click('a[href="#tampilan"]');
+    await sw.click('.sty:has(input[value=glass])');
+    await sw.click('#cat-order li:nth-child(3) button.up'); // Jendela naik ke Tab+2
+    for (let i = 0; i < 30; i++) {
+      await sleep(100);
+      saved = JSON.parse(fs.readFileSync(path.join(userData, 'config.json'), 'utf8'));
+      if (saved.style === 'glass' && saved.categoryOrder[1] === 'window') break;
+    }
+    assert.equal(saved.style, 'glass', 'gaya tersimpan');
+    assert.deepEqual(saved.categoryOrder, ['app', 'window', 'file', 'clip', 'command'], 'urutan tersimpan');
     await sw.close();
+    await win.keyboard.press('Escape');
+    for (let i = 0; i < 20; i++) { await sleep(50); if (!(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/renderer/index.html')).isVisible()))) break; }
+    const t0 = Date.now();
+    await app.evaluate(({ app }) => app.emit('second-instance'));
+    await win.waitForFunction(() => document.body.dataset.style === 'glass', null, { timeout: 3000 });
+    const glassMs = Date.now() - t0;
+    assert.deepEqual(await win.$$eval('.cat', b => b.map(x => x.dataset.cat)), ['app', 'window', 'file', 'clip', 'command']);
+    // Snapshot kaca: di xvfb desktopCapturer bisa berhasil atau gagal; keduanya harus tetap membuka jendela.
+    const snapped = await win.evaluate(() => document.body.classList.contains('snap'));
+    console.log(`[e2e] gaya glass dibuka dalam ${glassMs} ms, snapshot layar: ${snapped ? 'ada' : 'tidak ada (fallback tint pekat)'}`);
+    assert.ok(glassMs < 2500, `jendela glass tetap terbuka cepat (${glassMs} ms)`);
+    await win.keyboard.down('Tab'); await win.keyboard.press('Digit2'); await win.keyboard.up('Tab');
+    await win.waitForFunction(() => document.getElementById('chip-lbl').textContent === 'Jendela');
+    await win.keyboard.press('Escape');
 
     // --- Animasi spring: penghitung rAF di halaman peluncur.
     // Setelah ada jendela banner & pengaturan, urutan getAllWindows() tidak lagi pasti: cari peluncur lewat URL-nya.

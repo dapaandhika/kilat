@@ -38,6 +38,8 @@ export interface SearchDeps {
 }
 
 export const MAX_RESULTS = 9;
+/** Batas daftar saat menjelajah sebuah kategori tanpa kueri (bisa digulir). */
+export const BROWSE_RESULTS = 60;
 
 export type Mode = Filter | 'calc' | 'web' | 'emoji' | 'kill' | 'note' | 'timer';
 export interface Parsed { query: string; mode: Mode }
@@ -113,7 +115,7 @@ function hint(id: string, title: string, subtitle: string): Item {
 function clipItems(query: string, deps: SearchDeps, now: number): Item[] {
   const store = deps.clips;
   if (!store) return [];
-  const res = store.search(query, MAX_RESULTS);
+  const res = store.search(query, query ? MAX_RESULTS : BROWSE_RESULTS);
   if (!res.length) {
     return [hint('clip', query ? 'Tidak ada yang cocok di riwayat clipboard' : 'Riwayat clipboard masih kosong',
       'Teks yang Anda salin (Ctrl+C) akan muncul di sini')];
@@ -205,17 +207,23 @@ export function search(raw: string, filter: Filter, deps: SearchDeps): Item[] {
     case 'kill': return killItems(query, deps);
     case 'window':
       if (!deps.windows?.length) return [hint('win', 'Tidak ada jendela yang terdeteksi', 'Fitur ini hanya bekerja di Windows')];
-      return windowItems(deps.windows, query, MAX_RESULTS);
+      return windowItems(deps.windows, query, query ? MAX_RESULTS : BROWSE_RESULTS);
     default: break;
   }
 
   if (!query) {
-    // Kotak kosong: yang terakhir/sering dipakai (kecuali filter command: tampilkan semua perintah).
-    if (mode === 'command') return commandItems('').slice(0, MAX_RESULTS);
-    return deps.usage.top(MAX_RESULTS * 2)
-      .filter(i => mode === 'all' || i.category === mode)
-      .filter(i => !(i.path && deps.exists) || deps.exists(i.path))
-      .slice(0, MAX_RESULTS);
+    // Kotak kosong ala Spotlight: "Semua" tidak menampilkan apa pun sampai pengguna mengetik;
+    // sebuah kategori menampilkan isinya untuk dijelajahi.
+    if (mode === 'command') return commandItems('');
+    if (mode === 'app') return deps.apps.list(BROWSE_RESULTS, id => deps.usage.boost(id));
+    if (mode === 'file') {
+      const recent = deps.usage.top(BROWSE_RESULTS * 2)
+        .filter(i => i.category === 'file')
+        .filter(i => !(i.path && deps.exists) || deps.exists(i.path))
+        .slice(0, BROWSE_RESULTS);
+      return recent.length ? recent : [hint('file', 'Ketik nama file atau folder', 'File yang pernah Anda buka lewat Kilat akan muncul di sini')];
+    }
+    return [];
   }
 
   const all: Item[] = [];

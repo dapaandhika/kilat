@@ -21,7 +21,7 @@ Yang bisa dicari dan dibuka:
 ## Pasang
 
 ### Cara 1 – ZIP portabel (paling cepat)
-1. Ekstrak `Kilat-0.2.0-win-x64.zip` ke folder mana saja, misalnya `C:\Users\<nama>\Apps\Kilat`.
+1. Ekstrak `Kilat-0.3.0-win-x64.zip` ke folder mana saja, misalnya `C:\Users\<nama>\Apps\Kilat`.
 2. Buka folder `Kilat` hasil ekstrak, lalu jalankan `Kilat.exe`. Ikon petir muncul di tray (pojok kanan bawah).
 3. Tekan **Alt+Space**.
 
@@ -40,8 +40,8 @@ npm run dist
 ```
 
 Hasilnya ada di folder `release\`:
-- `Kilat-Setup-0.2.0.exe` (installer)
-- `Kilat-0.2.0-portable.exe` (satu file portabel)
+- `Kilat-Setup-0.3.0.exe` (installer)
+- `Kilat-0.3.0-portable.exe` (satu file portabel)
 
 Untuk mencoba tanpa membuat installer: `npm start`.
 
@@ -57,7 +57,10 @@ Untuk mencoba tanpa membuat installer: `npm start`.
 | `Ctrl+C` | Salin path file, atau hasil hitungan |
 | `Ctrl+Delete` | Hapus item dari riwayat clipboard, catatan, atau batalkan timer |
 | `PageUp` / `PageDown` | Lompat 4 hasil |
-| `Tab` / `Shift+Tab` | Ganti filter: Semua → Aplikasi → File → Jendela → Clipboard → Perintah |
+| `Tab` / `Shift+Tab` | Ganti kategori satu per satu: Semua → Aplikasi → File → Jendela → Clipboard → Perintah |
+| Tahan `Tab` + `1` … `5` | Langsung ke kategori: 1 Aplikasi, 2 File, 3 Jendela, 4 Clipboard, 5 Perintah (urutan bisa diatur) |
+| Tahan `Tab` + `0` | Kembali ke Semua |
+| `Backspace` di kotak kosong | Keluar dari kategori, kembali ke Semua |
 | `Ctrl+,` | Buka Pengaturan |
 | `Esc` | Tutup |
 
@@ -82,13 +85,31 @@ Perintah yang berbahaya (restart, matikan, keluar akun, kosongkan Recycle Bin, t
 ### Tips pencarian
 - Huruf awal kata pun cukup: `lapkeu` → *Laporan Keuangan 2024.xlsx*, `vsc` → *Visual Studio Code*.
 - Beberapa kata boleh diketik dalam urutan bebas: `keu 2024`.
-- Item yang sering dibuka akan naik ke atas. Kotak kosong menampilkan item yang terakhir dipakai.
+- Item yang sering dibuka akan naik ke atas.
+- Saat dibuka, Kilat hanya menampilkan kotak pencarian. Pilih kategori (mis. `Tab`+`1`) tanpa mengetik untuk melihat isinya: semua aplikasi, file yang terakhir dibuka, jendela yang terbuka, riwayat clipboard, atau daftar perintah.
+
+## Tampilan
+
+Pilih gaya di **Pengaturan → Tampilan** atau klik kanan ikon petir di tray → **Gaya tampilan**:
+
+| Gaya | Ciri |
+|---|---|
+| **Klasik** (bawaan) | Kapsul pencarian ala Spotlight, rapi dan cepat |
+| **Liquid Glass** | Kaca bening yang memburamkan apa pun di belakang Kilat; kenyal seperti jelly saat mengetik dan berganti kategori |
+| **Aurora Kilat** | Gelap dengan pinggiran aurora yang mengalir, cahaya mengikuti kursor, percikan saat membuka |
+| **Terminal Retro** | Layar CRT hijau dengan garis scan dan huruf monospace |
+| **Kertas Sketsa** | Kertas bergaris, garis seperti digambar tangan, sorotan stabilo |
+
+Untuk Liquid Glass ada dua slider: **Kekenyalan** (0% rapi tanpa pantulan, 100% sangat cair) dan **Transparansi** (makin tinggi makin bening). Agar kacanya bisa memburamkan isi layar, Kilat mengambil gambar area di belakangnya sesaat sebelum muncul, jadi membuka sekitar 0,1–0,2 detik lebih lambat di gaya ini saja. Gambar itu hanya disimpan di memori dan dibuang begitu Kilat ditutup.
+
+Di bagian yang sama, **Urutan kategori** menentukan angka untuk `Tab`+angka dan urutan putaran `Tab`.
 
 ## Pengaturan
 
 Buka dengan `Ctrl+,` di kotak Kilat, ketik `pengaturan`, atau klik kanan ikon tray lalu pilih **Pengaturan…**. Semua perubahan tersimpan otomatis.
 
 - **Umum**: hotkey (tekan kombinasi tombol baru langsung di kotaknya), hotkey cadangan, tema terang/gelap/sistem, animasi, jalankan saat login.
+- **Tampilan**: gaya, pengaturan kaca (Liquid Glass), dan urutan kategori untuk `Tab`+angka.
 - **Pencarian**: mesin pencari web, folder yang diindeks beserta kedalamannya, folder yang dilewati.
 - **Fitur**: nyalakan atau matikan tiap fitur (clipboard, jendela, kurs, emoji, tutup aplikasi, catatan, timer), mata uang utama, dan apakah Enter langsung menempelkan.
 - **Pintasan web**: tambah, ubah, atau hapus pintasan seperti `yt`. Alamatnya harus `https://` dan memuat `{q}` untuk kata yang dicari.
@@ -101,6 +122,7 @@ Pengaturan disimpan di `%APPDATA%\Kilat\config.json`. File itu masih boleh diedi
 - Semua data (indeks file, riwayat clipboard, catatan, timer, pemakaian) disimpan hanya di komputer Anda, di `%APPDATA%\Kilat`.
 - Riwayat clipboard bawaannya **hanya di memori** dan hilang saat Kilat ditutup. Simpan ke disk hanya bila Anda menyalakannya di Pengaturan.
 - Teks yang disalin dari pengelola password (yang menandai isinya rahasia untuk Windows) tidak dicatat.
+- Gaya Liquid Glass mengambil gambar layar di belakang Kilat agar bisa memburamkannya. Gambar itu hanya ada di memori selama Kilat terbuka; tidak pernah disimpan ke disk atau dikirim ke mana pun.
 - Satu-satunya akses internet bawaan adalah mengambil kurs mata uang dari open.er-api.com, tanpa data pribadi apa pun. Matikan fitur kurs bila tidak ingin.
 
 ## Masalah umum
@@ -118,6 +140,7 @@ npm install
 npm test           # unit test (kalkulator, unit, kurs, timer, pencocok, indeks, watcher, config, helper)
 npm run test:ui    # UI + keyboard di Chromium (Playwright)
 npm run test:e2e   # aplikasi Electron sungguhan (di Linux: xvfb-run -a npm run test:e2e)
+node tests/ui/morph-overlap.cjs   # cek per-frame: ikon tidak bertumpuk saat morph kategori, di semua gaya
 npm start          # jalankan dari kode sumber
 ```
 

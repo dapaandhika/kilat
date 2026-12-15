@@ -1,3 +1,10 @@
+/*
+ * Kilat 0.3: kapsul pencarian ala Spotlight + tombol kategori bulat, dalam 5 gaya (body[data-style]).
+ * Semua gerakan dijalankan spring di renderer.ts (spring.ts), bukan CSS transition.
+ */
+@font-face { font-family: 'Patrick Hand'; src: url('fonts/PatrickHand-latin.woff2') format('woff2'); font-display: swap; }
+@property --ang { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+
 :root {
   --bg: rgba(250, 250, 252, 0.97);
   --fg: #1b1d24;
@@ -5,81 +12,175 @@
   --line: rgba(0, 0, 0, 0.08);
   --sel: rgba(64, 112, 255, 0.14);
   --sel-fg: #1b1d24;
-  --chip: rgba(0, 0, 0, 0.06);
   --accent: #3d6bff;
   --danger: #d4372c;
   --kbd: rgba(0, 0, 0, 0.07);
-  --row: 48px;
-  --ease: cubic-bezier(.2, .8, .2, 1);
+  --border: 1px solid var(--line);
+  /* Bayangan berlapis yang lembut; jangkauannya (< 40 px) muat di margin transparan jendela, jadi tidak terpotong jadi "kotak hitam". */
+  --shadow: 0 1px 3px rgba(0, 0, 0, .14), 0 10px 26px rgba(0, 0, 0, .2);
+  --row: 50px;
+  --gt: .3; --gb: 20px; --gts: .6; --wob: 9deg;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: rgba(30, 32, 40, 0.97);
+    --bg: rgba(30, 32, 40, 0.985);
     --fg: #eceef5;
     --muted: #9298ab;
     --line: rgba(255, 255, 255, 0.09);
     --sel: rgba(96, 138, 255, 0.28);
     --sel-fg: #fff;
-    --chip: rgba(255, 255, 255, 0.08);
-    --accent: #6d8dff;
+    --accent: #7d99ff;
     --danger: #ff6b5e;
     --kbd: rgba(255, 255, 255, 0.1);
   }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; font: 14px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: var(--fg); user-select: none; }
-body { padding: 10px 10px 0; }
+/* Margin transparan di sekeliling kartu: tempat bayangan memudar (lihat PAD di main.ts). */
+body { padding: 24px 40px 40px; }
 
-/* Kartu: gerakan buka/tutup dijalankan spring di renderer.ts (spring.ts), bukan CSS transition. */
-#card {
-  background: var(--bg); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 10px 34px rgba(0,0,0,.35);
-  overflow: hidden; transform-origin: 50% 0;
-}
+#card { position: relative; width: 680px; height: 100%; transform-origin: 50% 0; }
+#top { position: absolute; left: 0; top: 0; width: 680px; height: 56px; }
+.surf { position: absolute; background: var(--bg); color: var(--fg); border: var(--border); box-shadow: var(--shadow); overflow: hidden; isolation: isolate; }
 
-#bar { display: flex; align-items: center; gap: 12px; padding: 0 12px 0 16px; height: 54px; }
-#mag { width: 22px; height: 22px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
-#q { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 20px; user-select: text; }
-#q::placeholder { color: var(--muted); }
-#filter { flex: none; display: flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; background: var(--chip); color: var(--muted);
-  font: inherit; font-size: 11.5px; padding: 3px 4px 3px 10px; cursor: pointer; transition: background .15s, color .15s;
-  white-space: nowrap; overflow: hidden; }
-#filter.on { background: var(--accent); color: #fff; }
-#filter.on kbd { background: rgba(255,255,255,.22); }
-#filter-label { display: inline-block; }
-#filter-label.swap { animation: swap .16s var(--ease); }
-@keyframes swap { from { opacity: 0; transform: translateY(4px); } }
+/* Kaca: potongan layar di belakang Kilat (diambil sebelum jendela tampil), diburamkan. */
+.gbg { display: none; position: absolute; inset: -40px; z-index: -2; pointer-events: none;
+  background-image: var(--snap); background-repeat: no-repeat; background-size: var(--vw) var(--vh);
+  background-position: calc(40px - var(--gx, 0px)) calc(40px - var(--gy, 0px));
+  filter: blur(var(--gb)) saturate(1.8) brightness(1.06); }
 
-/* Hasil: tinggi dan gulir digerakkan spring. */
-#res { height: 0; overflow: hidden; }
-#scroller { position: relative; border-top: 1px solid var(--line); overflow-y: auto; }
+#bar { left: 0; top: 0; width: 378px; height: 56px; border-radius: 28px; display: flex; align-items: center; z-index: 3; transform-origin: 50% 50%; }
+#slot { position: relative; flex: none; align-self: stretch; width: 52px; display: flex; align-items: center; padding-left: 18px; overflow: hidden; }
+#mag { width: 22px; height: 22px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2.2; stroke-linecap: round; }
+#prompt { display: none; color: var(--accent); font-weight: 700; white-space: nowrap; }
+#chip { position: absolute; left: 7px; top: 0; bottom: 0; display: flex; align-items: center; gap: 8px; opacity: 0; white-space: nowrap; pointer-events: none; }
+#chip .ci { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--cc); color: #fff; flex: none; }
+#chip .ci svg { width: 21px; height: 21px; }
+#chip-lbl { font-weight: 650; color: var(--fg); padding-right: 6px; }
+#q { flex: 1; min-width: 0; align-self: stretch; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 19px;
+  padding: 0 18px 0 0; caret-color: var(--accent); user-select: text; }
+#q::placeholder { color: var(--muted); opacity: .9; }
+
+.cat { top: 3px; width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; z-index: 1; padding: 0; font: inherit; }
+.cat svg, #ghost svg { width: 22px; height: 22px; }
+.cat .dg { display: none; }
+.cat:hover { filter: brightness(1.06); }
+#ghost { position: absolute; left: 0; top: 0; width: 50px; height: 50px; border-radius: 50%; display: none; place-items: center; z-index: 5; pointer-events: none;
+  background: var(--cc); color: #fff; box-shadow: var(--shadow); }
+svg.ic { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Panel hasil: tinggi digerakkan spring; 0 = tersembunyi (tampilan awal kosong). */
+#res { left: 0; top: 68px; width: 680px; height: 0; border-radius: 22px; z-index: 2; opacity: 0; pointer-events: none; }
+#scroller { position: relative; overflow: hidden auto; }
 #scroller::-webkit-scrollbar { width: 0; }
-#list { list-style: none; margin: 0; padding: 0; position: relative; z-index: 1; }
+#list { list-style: none; margin: 0; padding: 6px 0; position: relative; z-index: 1; }
 
 /* Sorotan pilihan di belakang baris; posisi & efek melar digerakkan spring. */
-#hl { position: absolute; left: 6px; right: 6px; top: 0; height: var(--row); border-radius: 10px; background: var(--sel);
-  transition: opacity .1s; }
+#hl { position: absolute; left: 8px; right: 8px; top: 0; height: var(--row); border-radius: 12px; background: var(--sel); }
 #hl.none { opacity: 0; }
 
-.row { display: flex; align-items: center; gap: 12px; padding: 0 16px; height: var(--row); cursor: default; }
+.row { display: flex; align-items: center; gap: 12px; padding: 0 20px 0 18px; height: var(--row); cursor: default; position: relative; }
 .row.sel { color: var(--sel-fg); }
-.ico { width: 28px; height: 28px; flex: none; display: grid; place-items: center; font-size: 20px; line-height: 1; }
-.ico img { width: 28px; height: 28px; object-fit: contain; opacity: 0; transition: opacity .12s; }
+.ico { width: 32px; height: 32px; flex: none; display: grid; place-items: center; font-size: 21px; line-height: 1; }
+.ico img { width: 32px; height: 32px; object-fit: contain; opacity: 0; transition: opacity .12s; }
 .ico img.in { opacity: 1; }
 .row.emoji .ico { font-size: 24px; }
 .txt { flex: 1; min-width: 0; }
-.title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
+.title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15px; font-weight: 550; }
 .row.calc .title { font-size: 20px; font-weight: 600; }
 .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--muted); }
 .row.file .sub { direction: rtl; text-align: left; }
 .sub bdi { direction: ltr; unicode-bidi: plaintext; }
 .row .sub.warn, .row.sel .sub.warn { color: var(--danger); font-weight: 600; direction: ltr; }
-.tag { font-size: 11px; color: var(--muted); flex: none; }
-.num { font-size: 11px; color: var(--muted); flex: none; min-width: 34px; text-align: right; }
+.tag { font-size: 11.5px; color: var(--muted); flex: none; }
+.num { font-size: 11.5px; color: var(--muted); flex: none; min-width: 40px; text-align: right; }
 
-#foot { display: flex; align-items: center; gap: 4px 14px; padding: 7px 16px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); white-space: nowrap; }
+#foot { height: 34px; display: flex; align-items: center; gap: 4px 14px; padding: 0 16px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 #keys { display: flex; gap: 12px; overflow: hidden; }
 kbd { font: inherit; font-size: 10.5px; padding: 1px 5px; border-radius: 4px; background: var(--kbd); margin: 0 1px; }
 #status { margin-left: auto; }
+
+#fx { position: absolute; left: 0; top: 0; width: 680px; height: 100%; pointer-events: none; z-index: 10; }
+.spark { position: absolute; left: 0; top: 0; width: 6px; height: 6px; border-radius: 50%; }
+
+/* ---------------------------------------------------------------- Klasik: memakai variabel bawaan di atas. */
+
+/* ---------------------------------------------------------------- Liquid Glass */
+body[data-style=glass] { --bg: rgba(255,255,255,var(--gt)); --fg: #1d1d1f; --muted: rgba(29,29,31,.62); --line: rgba(255,255,255,.35); --sel: rgba(255,255,255,.42);
+  --sel-fg: #1d1d1f; --accent: #0a64ff; --kbd: rgba(255,255,255,.45);
+  --border: 1px solid rgba(255,255,255,.42);
+  --shadow: inset 0 1.5px 1px rgba(255,255,255,.75), inset 0 -1px 1px rgba(255,255,255,.22), inset 0 0 18px rgba(255,255,255,.12), 0 8px 24px rgba(0,0,0,.18); }
+@media (prefers-color-scheme: dark) {
+  body[data-style=glass] { --bg: rgba(24,24,30,var(--gt)); --fg: #f5f5f7; --muted: rgba(245,245,247,.62); --line: rgba(255,255,255,.14); --sel: rgba(255,255,255,.16);
+    --sel-fg: #fff; --accent: #64a8ff; --kbd: rgba(255,255,255,.14); }
+}
+body[data-style=glass].snap .gbg { display: block; }
+/* Urutan lapisan di dalam .surf: potongan layar buram (.gbg, z -2) → tint + kilau (::after, z -1) → isi.
+   Tint harus di ::after, bukan background .surf: background induk dilukis DI BAWAH anak ber-z-index negatif. */
+body[data-style=glass] .surf { background: transparent; }
+body[data-style=glass] .surf::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1;
+  background: radial-gradient(120% 90% at calc(15% + var(--hx, 0%)) calc(-10% + var(--hy, 0%)), rgba(255,255,255,.55), transparent 45%),
+    linear-gradient(160deg, rgba(255,255,255,.18), transparent 35%, transparent 70%, rgba(255,255,255,.12)),
+    linear-gradient(var(--bg), var(--bg)); }
+body[data-style=glass] .cat { color: var(--fg); }
+body[data-style=glass] .title, body[data-style=glass] #q, body[data-style=glass] #chip-lbl { text-shadow: 0 0 10px rgba(255,255,255,var(--gts)), 0 0 2px rgba(255,255,255,var(--gts)); }
+@media (prefers-color-scheme: dark) {
+  body[data-style=glass] .title, body[data-style=glass] .sub, body[data-style=glass] #q, body[data-style=glass] #chip-lbl { text-shadow: 0 1px 3px rgba(0,0,0,var(--gts)); }
+}
+body[data-style=glass] .cat:hover { animation: wobble .55s; }
+body[data-style=glass] #hl { border-radius: 16px; }
+@keyframes wobble { 0%, 100% { transform: rotate(0) } 20% { transform: rotate(calc(-1 * var(--wob))) scale(1.06) } 45% { transform: rotate(calc(.75 * var(--wob))) } 70% { transform: rotate(calc(-.4 * var(--wob))) } }
+
+/* ---------------------------------------------------------------- Aurora Kilat (selalu gelap) */
+body[data-style=aurora] { --bg: rgba(11,13,28,.96); --fg: #eef1ff; --muted: #8f97c4; --line: rgba(140,150,255,.16); --sel: linear-gradient(90deg, rgba(0,229,255,.22), rgba(124,77,255,.28));
+  --sel-fg: #fff; --accent: #5ff3ff; --kbd: rgba(255,255,255,.1); --danger: #ff6b8a;
+  --border: 0; --shadow: 0 0 0 1px rgba(120,130,255,.12), 0 12px 30px rgba(20,0,80,.42), 0 0 26px rgba(60,80,255,.16); color: #eef1ff; }
+body[data-style=aurora] .surf::before { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1.6px; z-index: 4; pointer-events: none;
+  background: conic-gradient(from var(--ang), #00e5ff, #7c4dff, #ff4ecd, #ffd24a, #00e5ff);
+  -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: spin 5s linear infinite; }
+body[data-style=aurora] .surf::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: radial-gradient(220px circle at var(--mx, -999px) var(--my, -999px), rgba(124,77,255,.32), rgba(0,229,255,.1) 45%, transparent 70%); }
+body[data-style=aurora] .cat { color: #cfd6ff; }
+@keyframes spin { to { --ang: 360deg; } }
+
+/* ---------------------------------------------------------------- Terminal Retro (selalu gelap) */
+body[data-style=terminal] { --bg: rgba(4,10,6,.96); --fg: #39ff7a; --muted: #1f9e4b; --line: #145c2a; --sel: #39ff7a; --sel-fg: #021006; --accent: #b6ffcf; --kbd: #0d3b1c; --danger: #ffcf3a;
+  --border: 1px solid #1d7a3a; --shadow: 0 0 0 1px rgba(57,255,122,.1), 0 0 22px rgba(57,255,122,.15), 0 12px 26px rgba(0,0,0,.45);
+  font-family: "Cascadia Mono", Consolas, "JetBrains Mono", monospace; color: #39ff7a; }
+body[data-style=terminal] #q, body[data-style=terminal] .title, body[data-style=terminal] #prompt, body[data-style=terminal] #chip-lbl { text-shadow: 0 0 7px rgba(57,255,122,.65); font-family: inherit; }
+body[data-style=terminal] #q { font-size: 17px; caret-color: #39ff7a; }
+body[data-style=terminal] #bar, body[data-style=terminal] #res { border-radius: 6px; }
+body[data-style=terminal] .cat, body[data-style=terminal] #ghost, body[data-style=terminal] #chip .ci { border-radius: 6px; }
+body[data-style=terminal] .surf::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 6; animation: flick 3s infinite steps(1);
+  background: repeating-linear-gradient(0deg, rgba(0,0,0,.28) 0 1px, transparent 1px 3px); }
+body[data-style=terminal] #mag { display: none; }
+body[data-style=terminal] #prompt { display: inline; }
+body[data-style=terminal] #hl { border-radius: 2px; left: 6px; right: 6px; }
+body[data-style=terminal] .row.sel .title, body[data-style=terminal] .row.sel .sub, body[data-style=terminal] .row.sel .tag, body[data-style=terminal] .row.sel .num { color: #021006; text-shadow: none; }
+body[data-style=terminal] .cat { color: #39ff7a; }
+body[data-style=terminal] .cat .dg { display: block; position: absolute; right: 4px; bottom: 1px; font-size: 10px; }
+body[data-style=terminal] #ghost, body[data-style=terminal] #chip .ci { background: #39ff7a; color: #021006; }
+@keyframes flick { 0% { opacity: 1 } 47% { opacity: .82 } 48% { opacity: 1 } 90% { opacity: .9 } 91% { opacity: 1 } }
+
+/* ---------------------------------------------------------------- Kertas Sketsa (selalu terang) */
+body[data-style=sketsa] { --bg: #fffdf5; --fg: #2a2a2a; --muted: #7b7468; --line: #d8d2c2; --sel: rgba(255,226,60,.6); --sel-fg: #2a2a2a; --accent: #e0442f; --kbd: #f1ead6; --danger: #c62d1a;
+  --border: 0; --shadow: 3px 4px 0 rgba(0,0,0,.16); font-family: 'Patrick Hand', "Segoe Print", "Comic Sans MS", cursive; font-size: 16px; color: #2a2a2a; }
+body[data-style=sketsa] #q { font-family: inherit; font-size: 22px; }
+body[data-style=sketsa] .surf { background: repeating-linear-gradient(#fffdf5 0 25px, #e8eefb 25px 26px); }
+body[data-style=sketsa] .surf::before { content: ''; position: absolute; inset: 1px; border: 2.5px solid #2a2a2a; pointer-events: none; z-index: 4;
+  border-radius: 255px 18px 225px 18px / 18px 225px 18px 255px; }
+body[data-style=sketsa] #bar { border-radius: 30px 24px 28px 26px / 26px 30px 24px 28px; }
+body[data-style=sketsa] #bar::before, body[data-style=sketsa] .cat::before { border-radius: inherit; }
+body[data-style=sketsa] #res { border-radius: 14px 26px 18px 30px / 26px 16px 30px 18px; }
+body[data-style=sketsa] .cat { border-radius: 50% 46% 54% 48% / 48% 55% 45% 52%; color: #2a2a2a; }
+body[data-style=sketsa] .cat.odd { rotate: -4deg; }
+body[data-style=sketsa] .cat.even { rotate: 3deg; }
+body[data-style=sketsa] #hl { border-radius: 30px 8px 26px 10px / 10px 24px 8px 26px; rotate: -.5deg; }
+body[data-style=sketsa] svg.ic { stroke-width: 2.4; }
+body[data-style=sketsa] .title { font-weight: 400; font-size: 17px; }
+body[data-style=sketsa] .sub { font-size: 13.5px; }
+body[data-style=sketsa] #chip-lbl { text-decoration: underline wavy var(--cc) 2px; text-underline-offset: 5px; font-weight: 400; font-size: 19px; }
 
 body.no-anim *, body.no-anim *::before, body.no-anim *::after { transition: none !important; animation: none !important; }
 @media (prefers-reduced-motion: reduce) {

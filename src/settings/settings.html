@@ -10,6 +10,7 @@
   <nav id="nav" aria-label="Bagian pengaturan">
     <div class="brand"><img src="icon.png" alt="" width="28" height="28" /><span>Kilat</span></div>
     <a href="#umum" class="on"><span class="ni">⌨</span>Umum</a>
+    <a href="#tampilan"><span class="ni">🎨</span>Tampilan</a>
     <a href="#pencarian"><span class="ni">🔍</span>Pencarian</a>
     <a href="#fitur"><span class="ni">✨</span>Fitur</a>
     <a href="#pintasan"><span class="ni">🌐</span>Pintasan web</a>
@@ -63,6 +64,52 @@
         <div class="row">
           <div class="lbl"><b>Jalankan saat login</b><small>Kilat langsung siap setelah Windows menyala.</small></div>
           <div class="ctl"><input type="checkbox" class="switch" data-key="launchAtLogin" aria-label="Jalankan saat login" /></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tampilan">
+      <h1>Tampilan</h1>
+      <div class="card">
+        <div class="row">
+          <div class="lbl"><b>Gaya</b><small>Berlaku saat Kilat dibuka berikutnya. Bisa juga diganti dari menu ikon petir di tray.</small></div>
+        </div>
+        <div class="styles" role="radiogroup" aria-label="Gaya tampilan">
+          <label class="sty"><input type="radio" name="style" value="klasik" data-key="style" /><span class="sp" data-s="klasik"><i class="pill"><em></em>Cari</i><i class="d"></i><i class="d"></i><i class="d"></i></span><b>Klasik</b><small>Rapi dan cepat</small></label>
+          <label class="sty"><input type="radio" name="style" value="glass" data-key="style" /><span class="sp" data-s="glass"><i class="pill"><em></em>Cari</i><i class="d"></i><i class="d"></i><i class="d"></i></span><b>Liquid Glass</b><small>Kaca bening, kenyal seperti jelly</small></label>
+          <label class="sty"><input type="radio" name="style" value="aurora" data-key="style" /><span class="sp" data-s="aurora"><i class="pill"><em></em>Cari</i><i class="d"></i><i class="d"></i><i class="d"></i></span><b>Aurora Kilat</b><small>Pinggiran aurora + percikan</small></label>
+          <label class="sty"><input type="radio" name="style" value="terminal" data-key="style" /><span class="sp" data-s="terminal"><i class="pill"><em>C:\&gt;</em>_</i><i class="d"></i><i class="d"></i><i class="d"></i></span><b>Terminal Retro</b><small>Layar CRT hijau</small></label>
+          <label class="sty"><input type="radio" name="style" value="sketsa" data-key="style" /><span class="sp" data-s="sketsa"><i class="pill"><em></em>Cari</i><i class="d"></i><i class="d"></i><i class="d"></i></span><b>Kertas Sketsa</b><small>Garis tangan + stabilo</small></label>
+        </div>
+      </div>
+
+      <div id="glass-tune" data-needs-style="glass">
+        <h2>Atur kaca (Liquid Glass)</h2>
+        <div class="card">
+          <div class="row">
+            <div class="lbl"><b>Kekenyalan</b><small>0% rapi tanpa pantulan · 100% sangat cair: kapsul memantul tiap ketikan, morph bergoyang lebih lama.</small></div>
+            <div class="ctl"><input id="glass-liquid" type="range" min="0" max="100" step="5" aria-label="Kekenyalan" /><output id="glass-liquid-v" for="glass-liquid"></output></div>
+          </div>
+          <div class="row">
+            <div class="lbl"><b>Transparansi</b><small>Makin tinggi makin bening dan blur makin tipis; bayangan teks menguat agar tetap terbaca.</small></div>
+            <div class="ctl"><input id="glass-transparency" type="range" min="0" max="100" step="5" aria-label="Transparansi" /><output id="glass-transparency-v" for="glass-transparency"></output></div>
+          </div>
+          <div class="row foot">
+            <small class="muted">Kaca memburamkan apa pun di belakang Kilat; membuka sedikit lebih lambat (±0,1–0,2 detik) di gaya ini.</small>
+            <div class="btns"><button id="glass-reset" type="button">Kembalikan bawaan</button></div>
+          </div>
+        </div>
+      </div>
+
+      <h2>Urutan kategori</h2>
+      <div class="card">
+        <div class="row">
+          <div class="lbl"><b>Tab + angka</b><small>Tahan <kbd>Tab</kbd> lalu tekan angka untuk langsung ke kategori. <kbd>Tab</kbd>+<kbd>0</kbd> kembali ke Semua; ketukan <kbd>Tab</kbd> saja berputar sesuai urutan ini.</small></div>
+        </div>
+        <ol id="cat-order"></ol>
+        <div class="row foot">
+          <small id="order-msg" class="msg"></small>
+          <div class="btns"><button id="order-reset" type="button">Kembalikan bawaan</button></div>
         </div>
       </div>
     </section>
@@ -222,7 +269,7 @@
         <div><kbd>↑</kbd><kbd>↓</kbd> pilih</div><div><kbd>Enter</kbd> buka</div>
         <div><kbd>Ctrl</kbd>+<kbd>Enter</kbd> buka lokasi</div><div><kbd>Alt</kbd>+<kbd>1–9</kbd> buka langsung</div>
         <div><kbd>Ctrl</kbd>+<kbd>C</kbd> salin</div><div><kbd>Ctrl</kbd>+<kbd>Del</kbd> hapus entri</div>
-        <div><kbd>Tab</kbd> ganti filter</div><div><kbd>Ctrl</kbd>+<kbd>,</kbd> pengaturan</div>
+        <div><kbd>Tab</kbd> kategori · <kbd>Tab</kbd>+<kbd>1–5</kbd> langsung</div><div><kbd>Ctrl</kbd>+<kbd>,</kbd> pengaturan</div>
         <div><kbd>f</kbd> file · <kbd>a</kbd> aplikasi</div><div><kbd>g</kbd> cari web · <kbd>&gt;</kbd> perintah</div>
         <div><kbd>c</kbd> clipboard · <kbd>w</kbd> jendela</div><div><kbd>:</kbd> emoji · <kbd>=</kbd> hitung</div>
         <div><kbd>note</kbd> catatan · <kbd>timer</kbd></div><div><kbd>kill</kbd> tutup paksa</div>
