@@ -33,6 +33,7 @@ export function isValidAction(a: unknown): a is Action {
     case 'url': return typeof x.url === 'string' && /^(https?:\/\/|ms-settings:)/i.test(x.url);
     case 'copy': return typeof x.text === 'string';
     case 'system': return typeof x.command === 'string' && SAFE_SYSTEM_ID.test(x.command);
+    case 'kilat': return x.op === 'settings' || x.op === 'reindex';
     default: return false;
   }
 }
@@ -59,7 +60,8 @@ export class UsageStore {
   }
 
   record(item: Item): void {
-    if (item.category === 'calc') return;
+    // Hanya hal yang bisa dibuka lagi dari kotak kosong; clipboard, catatan, jendela, dst. tidak dicatat.
+    if (!CATEGORIES.has(item.category) || item.action.type === 'none') return;
     const prev = this.records.get(item.id);
     this.records.set(item.id, {
       count: (prev?.count ?? 0) + 1,
@@ -95,6 +97,11 @@ export class UsageStore {
         id, category: r.category, title: r.title, subtitle: r.subtitle, action: r.action,
         confirm: r.confirm, path: r.path, isDir: r.isDir, score: s,
       }));
+  }
+
+  clear(): void {
+    this.records.clear();
+    this.scheduleSave();
   }
 
   private prune(): void {

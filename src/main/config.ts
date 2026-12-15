@@ -1,7 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { DEFAULT_SHORTCUTS, isValidShortcut, type WebShortcut } from './providers/web';
 
 export interface RootConfig { path: string; depth: number }
+
+export type Theme = 'system' | 'light' | 'dark';
+
+export interface Features {
+  clipboard: boolean;
+  /** Simpan riwayat clipboard ke disk (default: hanya di memori). */
+  clipboardPersist: boolean;
+  windows: boolean;
+  shortcuts: boolean;
+  currency: boolean;
+  emoji: boolean;
+  kill: boolean;
+  notes: boolean;
+  timers: boolean;
+}
 
 export interface Config {
   hotkey: string;
@@ -12,7 +28,19 @@ export interface Config {
   skipHidden: boolean;
   maxIndexEntries: number;
   launchAtLogin: boolean;
+  theme: Theme;
+  animations: boolean;
+  /** Enter pada riwayat clipboard/emoji langsung menempel ke aplikasi sebelumnya (bukan hanya menyalin). */
+  pasteOnEnter: boolean;
+  baseCurrency: string;
+  features: Features;
+  webShortcuts: WebShortcut[];
 }
+
+export const DEFAULT_FEATURES: Features = {
+  clipboard: true, clipboardPersist: false, windows: true, shortcuts: true, currency: true,
+  emoji: true, kill: true, notes: true, timers: true,
+};
 
 export function defaultConfig(home: string): Config {
   const j = (...p: string[]) => path.join(home, ...p);
@@ -37,6 +65,12 @@ export function defaultConfig(home: string): Config {
     skipHidden: true,
     maxIndexEntries: 1_000_000,
     launchAtLogin: false,
+    theme: 'system',
+    animations: true,
+    pasteOnEnter: true,
+    baseCurrency: 'IDR',
+    features: { ...DEFAULT_FEATURES },
+    webShortcuts: DEFAULT_SHORTCUTS.map(s => ({ ...s })),
   };
 }
 
@@ -46,9 +80,9 @@ function isStr(x: unknown): x is string { return typeof x === 'string' && x.leng
 export function mergeConfig(base: Config, user: unknown): Config {
   if (!user || typeof user !== 'object') return base;
   const u = user as Record<string, unknown>;
-  const out: Config = { ...base };
-  if (isStr(u.hotkey)) out.hotkey = u.hotkey;
-  if (isStr(u.fallbackHotkey)) out.fallbackHotkey = u.fallbackHotkey;
+  const out: Config = { ...base, features: { ...base.features }, webShortcuts: base.webShortcuts.map(s => ({ ...s })) };
+  if (isStr(u.hotkey) && u.hotkey.length <= 60) out.hotkey = u.hotkey;
+  if (typeof u.fallbackHotkey === 'string' && u.fallbackHotkey.length <= 60) out.fallbackHotkey = u.fallbackHotkey; // '' = tanpa cadangan
   if (isStr(u.searchEngine) && u.searchEngine.includes('{q}') && /^https?:\/\//i.test(u.searchEngine)) {
     out.searchEngine = u.searchEngine;
   }
@@ -61,12 +95,31 @@ export function mergeConfig(base: Config, user: unknown): Config {
       }
       return [];
     });
-    if (roots.length) out.roots = roots;
+    out.roots = roots.slice(0, 50); // daftar kosong boleh: pengguna sengaja menghapus semua folder
   }
   if (Array.isArray(u.exclude)) out.exclude = u.exclude.filter(isStr);
   if (typeof u.skipHidden === 'boolean') out.skipHidden = u.skipHidden;
   if (typeof u.maxIndexEntries === 'number' && u.maxIndexEntries > 0) out.maxIndexEntries = Math.floor(u.maxIndexEntries);
   if (typeof u.launchAtLogin === 'boolean') out.launchAtLogin = u.launchAtLogin;
+  if (u.theme === 'system' || u.theme === 'light' || u.theme === 'dark') out.theme = u.theme;
+  if (typeof u.animations === 'boolean') out.animations = u.animations;
+  if (typeof u.pasteOnEnter === 'boolean') out.pasteOnEnter = u.pasteOnEnter;
+  if (typeof u.baseCurrency === 'string' && /^[A-Z]{3}$/.test(u.baseCurrency)) out.baseCurrency = u.baseCurrency;
+  if (u.features && typeof u.features === 'object') {
+    const f = u.features as Record<string, unknown>;
+    for (const k of Object.keys(out.features) as Array<keyof Features>) {
+      if (typeof f[k] === 'boolean') out.features[k] = f[k] as boolean;
+    }
+  }
+  if (Array.isArray(u.webShortcuts)) {
+    const seen = new Set<string>();
+    out.webShortcuts = u.webShortcuts.filter(isValidShortcut).filter(sc => {
+      const k = sc.key.toLowerCase();
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    }).slice(0, 50).map(sc => ({ key: sc.key.toLowerCase(), name: sc.name.trim(), url: sc.url }));
+  }
   return out;
 }
 

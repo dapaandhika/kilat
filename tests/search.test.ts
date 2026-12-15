@@ -24,13 +24,13 @@ function setup(now = () => 1_700_000_000_000) {
 
 describe('parseQuery', () => {
   it('mengenali prefix', () => {
-    expect(parseQuery('f laporan', 'all')).toEqual({ query: 'laporan', filter: 'file' });
-    expect(parseQuery('a chrome', 'all')).toEqual({ query: 'chrome', filter: 'app' });
-    expect(parseQuery('g kucing lucu', 'all')).toEqual({ query: 'kucing lucu', filter: 'web' });
-    expect(parseQuery('> restart', 'all')).toEqual({ query: 'restart', filter: 'command' });
-    expect(parseQuery('= 1+1', 'all')).toEqual({ query: '1+1', filter: 'calc' });
-    expect(parseQuery('f', 'all').filter).toBe('all');
-    expect(parseQuery('abc', 'app').filter).toBe('app');
+    expect(parseQuery('f laporan', 'all')).toEqual({ query: 'laporan', mode: 'file' });
+    expect(parseQuery('a chrome', 'all')).toEqual({ query: 'chrome', mode: 'app' });
+    expect(parseQuery('g kucing lucu', 'all')).toEqual({ query: 'kucing lucu', mode: 'web' });
+    expect(parseQuery('> restart', 'all')).toEqual({ query: 'restart', mode: 'command' });
+    expect(parseQuery('= 1+1', 'all')).toEqual({ query: '1+1', mode: 'calc' });
+    expect(parseQuery('f', 'all').mode).toBe('all');
+    expect(parseQuery('abc', 'app').mode).toBe('app');
   });
 });
 

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { scoreQuery, splitTerms, TopK } from '../match';
 import type { AppEntry, Item } from '../types';
+import uwpScript from '../win/uwp-apps.ps1';
 
 const SKIP = /uninstall|hapus instalasi|readme|release notes|\bhelp\b|documentation|website|situs web/i;
 export const SAFE_UWP_ID = /^[\w.\-!{}\\: ]+$/;
@@ -28,6 +29,7 @@ export class AppIndex {
       subtitle: a.kind === 'uwp' ? 'Aplikasi Microsoft Store' : 'Aplikasi',
       action: { type: 'launchApp' as const, kind: a.kind, value: a.value },
       path: a.kind === 'path' ? a.value : undefined,
+      iconPath: a.icon,
       score,
     }));
   }
@@ -57,26 +59,37 @@ export function scanStartMenu(dirs: string[]): AppEntry[] {
   return [...byName.values()];
 }
 
-/** Aplikasi UWP / Store lewat PowerShell Get-StartApps (hanya AppID berformat PackageFamily!App). */
-export function scanUwp(): Promise<AppEntry[]> {
+/** Jalankan skrip PowerShell (Windows PowerShell 5.1) dan kembalikan stdout-nya. */
+export function runPowerShell(script: string, timeout = 30_000): Promise<string | null> {
   return new Promise(resolve => {
+    // -EncodedCommand: base64 UTF-16LE, bebas masalah tanda kutip.
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
     execFile('powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', 'Get-StartApps | ConvertTo-Json -Compress'],
-      { windowsHide: true, timeout: 20_000, maxBuffer: 8 * 1024 * 1024 },
-      (err, stdout) => {
-        if (err) return resolve([]);
-        try {
-          const raw = JSON.parse(stdout) as unknown;
-          const arr = Array.isArray(raw) ? raw : [raw];
-          resolve(arr.flatMap((a): AppEntry[] => {
-            const o = a as { Name?: unknown; AppID?: unknown };
-            if (typeof o?.Name !== 'string' || typeof o.AppID !== 'string') return [];
-            if (!o.AppID.includes('!') || !SAFE_UWP_ID.test(o.AppID) || SKIP.test(o.Name)) return [];
-            return [{ name: o.Name, kind: 'uwp', value: o.AppID }];
-          }));
-        } catch { resolve([]); }
-      });
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+      { windowsHide: true, timeout, maxBuffer: 16 * 1024 * 1024, encoding: 'utf8' },
+      (err, stdout) => resolve(err ? null : stdout.replace(/^\uFEFF/, '')));
   });
+}
+
+/** Ubah keluaran JSON skrip uwp-apps.ps1 menjadi AppEntry (hanya AppID PackageFamily!App yang aman). */
+export function parseUwpJson(stdout: string): AppEntry[] {
+  try {
+    const raw = JSON.parse(stdout) as unknown;
+    const arr = Array.isArray(raw) ? raw : [raw];
+    return arr.flatMap((a): AppEntry[] => {
+      const o = a as { Name?: unknown; AppID?: unknown; Logo?: unknown };
+      if (typeof o?.Name !== 'string' || typeof o.AppID !== 'string') return [];
+      if (!o.AppID.includes('!') || !SAFE_UWP_ID.test(o.AppID) || SKIP.test(o.Name)) return [];
+      const icon = typeof o.Logo === 'string' && /\.png$/i.test(o.Logo) ? o.Logo : undefined;
+      return [{ name: o.Name, kind: 'uwp', value: o.AppID, icon }];
+    });
+  } catch { return []; }
+}
+
+/** Aplikasi UWP / Store beserta logonya (lihat win/uwp-apps.ps1). */
+export async function scanUwp(): Promise<AppEntry[]> {
+  const out = await runPowerShell(uwpScript, 60_000);
+  return out ? parseUwpJson(out) : [];
 }
 
 export function startMenuDirs(env: NodeJS.ProcessEnv): string[] {

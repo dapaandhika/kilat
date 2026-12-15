@@ -1,37 +1,61 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { execFile } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import {
-  app, BrowserWindow, clipboard, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray,
+  app, BrowserWindow, clipboard, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen, shell, Tray,
   type IpcMainEvent, type IpcMainInvokeEvent,
 } from 'electron';
-import { loadConfig, type Config } from './config';
-import { search } from './search';
+import { loadConfig, saveConfig, type Config } from './config';
+import { parseQuery, search } from './search';
 import { UsageStore } from './usage';
 import { FileIndex, loadCache, saveCache } from './indexer/file-index';
 import { IndexWatcher } from './indexer/watcher';
 import { AppIndex, scanApps } from './providers/apps';
-import { nodeExec, runAction, type Mode } from './actions';
-import type { Filter, Item, ItemView } from './types';
+import { nodeExec, runAction, type InternalAction, type Mode, type Outcome } from './actions';
+import { pickIconSource } from './icons';
+import { TextStore } from './features/text-store';
+import { TimerManager, formatDuration } from './features/timers';
+import { RatesStore } from './features/currency';
+import { WinHelper, windowsPowerShell, type ProcInfo, type WinInfo } from './win/helper';
+import { Banner } from './banner';
+import { openSettings, type SettingsHost } from './settings';
+import { FILTERS, type Filter, type Item, type ItemView, type Removable } from './types';
 
 const WIDTH = 680;
-const MIN_HEIGHT = 76;
-const FILTERS: Filter[] = ['all', 'app', 'file', 'command'];
+const MAX_HEIGHT = 640;
+const IS_WIN = process.platform === 'win32';
+const DIST = path.join(__dirname, '..');
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let config: Config;
 let configFile = '';
+let userData = '';
 let watcher: IndexWatcher | null = null;
 let indexing = false;
 let worker: Worker | null = null;
 let quitting = false;
 let activeHotkey: string | null = null;
+let hotkeySuspended = false;
+let hiding = false;
+let hideTimer: NodeJS.Timeout | null = null;
+/** Jendela yang aktif sebelum Kilat dibuka; tujuan tempel dari clipboard/emoji. */
+let prevHwnd = 0;
+let windowsCache: WinInfo[] = [];
+let procsCache: { at: number; list: ProcInfo[] } | null = null;
+let lastClip = '';
 
 const files = new FileIndex();
 const apps = new AppIndex();
 let usage: UsageStore;
+let clips: TextStore;
+let notes: TextStore;
+let timers: TimerManager;
+let rates: RatesStore;
+let helper: WinHelper | null = null;
+let banner: Banner;
 /** Item dari pencarian terakhir, dipakai saat renderer meminta aktivasi berdasarkan id. */
 const known = new Map<string, Item>();
 const iconCache = new Map<string, string | null>();
@@ -39,22 +63,33 @@ const iconCache = new Map<string, string | null>();
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => showWindow());
+  app.on('second-instance', () => void showWindow());
   app.whenReady().then(init);
 }
 
 app.on('window-all-closed', () => { /* tetap hidup di tray */ });
 app.on('before-quit', () => { quitting = true; });
-app.on('will-quit', () => { globalShortcut.unregisterAll(); usage?.flush(); watcher?.stop(); });
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  usage?.flush(); clips?.flush(); notes?.flush();
+  timers?.stopAll(); watcher?.stop(); helper?.stop();
+});
 
 function init(): void {
   app.setAppUserModelId('app.kilat');
   // Tanpa menu aplikasi: menghilangkan akselerator bawaan (Ctrl+W menutup, Ctrl+R memuat ulang, dst.).
   Menu.setApplicationMenu(null);
-  const userData = app.getPath('userData');
+  userData = app.getPath('userData');
   configFile = path.join(userData, 'config.json');
   config = loadConfig(configFile, os.homedir());
+  nativeTheme.themeSource = config.theme;
   usage = new UsageStore(path.join(userData, 'usage.json'));
+  clips = new TextStore({ file: clipFile(), max: 200 });
+  notes = new TextStore({ file: path.join(userData, 'notes.json'), max: 1000, maxChars: 5000 });
+  timers = new TimerManager(path.join(userData, 'timers.json'), onTimer);
+  rates = new RatesStore(path.join(userData, 'rates.json'));
+  rates.load();
+  banner = new Banner(DIST);
   files.replaceAll(loadCache(path.join(userData, 'index-cache.json')));
 
   createWindow();
@@ -62,69 +97,114 @@ function init(): void {
   registerHotkey();
   registerIpc();
   applyLoginItem();
+  timers.restore();
+  startHelper();
 
+  lastClip = safeReadClipboard();
+  setInterval(pollClipboard, 750).unref();
   void refreshApps();
   void reindex();
+  refreshRates();
   // Pindai ulang penuh berkala: menangkap perubahan yang terlewat watcher (mis. folder yang dipindah).
   setInterval(() => void reindex(), 30 * 60_000).unref();
   setInterval(() => void refreshApps(), 60 * 60_000).unref();
+  setInterval(refreshRates, 60 * 60_000).unref();
 }
+
+function clipFile(): string | null {
+  return config.features.clipboardPersist ? path.join(userData, 'clipboard.json') : null;
+}
+
+// ---------------------------------------------------------------- jendela peluncur
 
 function createWindow(): void {
   win = new BrowserWindow({
-    width: WIDTH, height: MIN_HEIGHT, show: false, frame: false, transparent: true, resizable: false,
+    width: WIDTH, height: MAX_HEIGHT, show: false, frame: false, transparent: true, resizable: false,
     movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true,
     alwaysOnTop: true, hasShadow: false, backgroundColor: '#00000000',
     webPreferences: {
-      preload: path.join(__dirname, '..', 'preload', 'preload.js'),
+      preload: path.join(DIST, 'preload', 'preload.js'),
       contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false,
+      // Renderer tetap berjalan saat tersembunyi: menyiapkan keadaan kosong sebelum jendela muncul lagi.
+      backgroundThrottling: false,
     },
   });
   win.setAlwaysOnTop(true, 'screen-saver');
-  void win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  void win.loadFile(path.join(DIST, 'renderer', 'index.html'));
   // Tidak ada navigasi atau jendela baru dari renderer.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.on('blur', () => hideWindow());
   // Jendela hanya disembunyikan, tidak pernah ditutup, kecuali saat keluar dari aplikasi.
-  win.on('close', e => { if (!quitting) { e.preventDefault(); hideWindow(); } });
+  win.on('close', e => { if (!quitting) { e.preventDefault(); hideWindow(true); } });
   // Bila renderer crash, muat ulang agar hotkey tetap berguna.
   win.webContents.on('render-process-gone', () => { if (!quitting) win?.reload(); });
   win.on('closed', () => { win = null; });
 }
 
-function showWindow(): void {
+async function showWindow(): Promise<void> {
   if (!win) return;
+  if (hiding) {
+    // Hotkey ditekan lagi saat animasi menutup: batalkan penutupan.
+    if (hideTimer) clearTimeout(hideTimer);
+    hiding = false;
+    win.webContents.send('show', { animations: config.animations });
+    win.focus();
+    return;
+  }
+  if (win.isVisible()) { win.focus(); return; }
+  if (helper?.isReady) prevHwnd = (await helper.request<number>('fg', '', 80)) ?? 0;
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const wa = display.workArea;
+  const y = Math.round(wa.y + wa.height * 0.18);
   win.setBounds({
-    x: Math.round(wa.x + (wa.width - WIDTH) / 2),
-    y: Math.round(wa.y + wa.height * 0.18),
-    width: WIDTH, height: MIN_HEIGHT,
+    x: Math.round(wa.x + (wa.width - WIDTH) / 2), y,
+    width: WIDTH, height: Math.max(200, Math.min(MAX_HEIGHT, wa.y + wa.height - y - 8)),
   });
+  // Area transparan di sekitar kartu meneruskan klik ke jendela di belakangnya (Windows/macOS).
+  if (process.platform !== 'linux') win.setIgnoreMouseEvents(true, { forward: true });
+  win.webContents.send('show', { animations: config.animations });
   win.show();
   win.focus();
-  win.webContents.send('show');
   sendStatus();
+  void refreshWindows();
+  refreshRates();
 }
 
-function hideWindow(): void {
+/** Tutup dengan animasi singkat; `immediate` melewati animasi. */
+function hideWindow(immediate = false): void {
+  if (!win?.isVisible()) return;
+  if (immediate || !config.animations) { finishHide(); return; }
+  if (hiding) return;
+  hiding = true;
+  win.webContents.send('animate-out');
+  hideTimer = setTimeout(finishHide, 200);
+}
+
+function finishHide(): void {
+  if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+  hiding = false;
   if (win?.isVisible()) win.hide();
+  // Renderer mengosongkan diri selagi tersembunyi, jadi isi lama tidak sempat terlihat saat dibuka lagi.
+  win?.webContents.send('hidden');
   known.clear();
 }
 
 function toggleWindow(): void {
-  if (win?.isVisible()) hideWindow(); else showWindow();
+  if (win?.isVisible() && !hiding) hideWindow(); else void showWindow();
 }
 
 function registerHotkey(): void {
   globalShortcut.unregisterAll();
   activeHotkey = null;
+  if (hotkeySuspended) return;
   for (const accel of [config.hotkey, config.fallbackHotkey]) {
+    if (!accel) continue;
     try {
       if (globalShortcut.register(accel, toggleWindow)) {
         activeHotkey = accel;
         console.log(`[kilat] hotkey aktif: ${accel}`);
+        refreshTrayMenu();
         return;
       }
     } catch (e) {
@@ -133,55 +213,90 @@ function registerHotkey(): void {
     console.warn(`[kilat] hotkey ${accel} sedang dipakai aplikasi lain`);
   }
   console.error('[kilat] tidak ada hotkey yang bisa didaftarkan; gunakan ikon tray');
+  refreshTrayMenu();
 }
 
-function createTray(): void {
-  const icon = nativeImage.createFromPath(path.join(__dirname, '..', '..', 'assets', 'tray.png'));
-  tray = new Tray(icon);
-  tray.setToolTip('Kilat');
-  tray.on('click', () => showWindow());
-  const menu = () => Menu.buildFromTemplate([
-    { label: activeHotkey ? `Buka (${activeHotkey})` : 'Buka (hotkey tidak aktif)', click: () => showWindow() },
-    { label: 'Muat ulang konfigurasi && indeks', click: () => { reloadConfig(); tray?.setContextMenu(menu()); } },
-    { label: 'Buka file konfigurasi', click: () => void shell.openPath(configFile) },
+function trayMenu(): Menu {
+  return Menu.buildFromTemplate([
+    { label: activeHotkey ? `Buka (${activeHotkey})` : 'Buka (hotkey tidak aktif)', click: () => void showWindow() },
+    { label: 'Pengaturan…', click: () => showSettings() },
     { type: 'separator' },
-    { label: 'Jalankan saat login', type: 'checkbox', checked: app.getLoginItemSettings().openAtLogin,
-      click: item => { config.launchAtLogin = item.checked; app.setLoginItemSettings({ openAtLogin: item.checked }); } },
+    { label: 'Indeks ulang file', click: () => void reindex() },
+    { label: 'Muat ulang konfigurasi', click: () => reloadConfig() },
     { type: 'separator' },
     { label: 'Keluar', click: () => app.quit() },
   ]);
-  tray.setContextMenu(menu());
 }
 
-/** Baca ulang config.json (hotkey, folder, mesin pencari), lalu pindai ulang. */
+function refreshTrayMenu(): void { tray?.setContextMenu(trayMenu()); }
+
+function createTray(): void {
+  // Di Windows, ICO multi-ukuran tetap tajam di tray pada scaling 125–200%.
+  const icon = nativeImage.createFromPath(path.join(DIST, '..', 'assets', IS_WIN ? 'icon.ico' : 'tray.png'));
+  tray = new Tray(icon);
+  tray.setToolTip('Kilat');
+  tray.on('click', () => void showWindow());
+  refreshTrayMenu();
+}
+
+/** Baca ulang config.json dari disk lalu terapkan. */
 function reloadConfig(): void {
-  config = loadConfig(configFile, os.homedir());
-  registerHotkey();
-  watcher?.stop();
-  void refreshApps();
-  void reindex();
+  applyConfig(loadConfig(configFile, os.homedir()), true);
+}
+
+/** Terapkan konfigurasi baru; hanya bagian yang berubah yang dijalankan ulang. */
+function applyConfig(next: Config, full = false): void {
+  const prev = config;
+  config = next;
+  nativeTheme.themeSource = config.theme;
+  if (prev.hotkey !== next.hotkey || prev.fallbackHotkey !== next.fallbackHotkey || !activeHotkey) registerHotkey();
+  if (prev.launchAtLogin !== next.launchAtLogin) app.setLoginItemSettings({ openAtLogin: next.launchAtLogin });
+  if (prev.features.clipboardPersist !== next.features.clipboardPersist) clips.setFile(clipFile());
+  if (!next.features.clipboard) lastClip = safeReadClipboard();
+  const indexChanged = JSON.stringify([prev.roots, prev.exclude, prev.skipHidden, prev.maxIndexEntries])
+    !== JSON.stringify([next.roots, next.exclude, next.skipHidden, next.maxIndexEntries]);
+  if (indexChanged || full) { watcher?.stop(); void reindex(true); }
+  if (full) void refreshApps();
+  if (next.features.currency) refreshRates();
+  refreshTrayMenu();
 }
 
 function applyLoginItem(): void {
-  // Hanya terapkan bila config meminta; pilihan lewat tray tetap berlaku dari pengaturan OS.
+  // Hanya terapkan bila config meminta; pilihan lewat Pengaturan tetap berlaku dari pengaturan OS.
   if (config.launchAtLogin) app.setLoginItemSettings({ openAtLogin: true });
 }
 
-function sendStatus(): void {
-  win?.webContents.send('status', { indexing, files: files.size, apps: apps.size });
+function status() {
+  return { indexing, files: files.size, apps: apps.size };
 }
+
+function sendStatus(): void {
+  const s = status();
+  win?.webContents.send('status', s);
+  settingsHost.onStatus?.(s);
+}
+
+// ---------------------------------------------------------------- latar belakang
 
 async function refreshApps(): Promise<void> {
   try { apps.setApps(await scanApps()); } catch (e) { console.warn('[kilat] gagal memindai aplikasi', e); }
   sendStatus();
 }
 
-function reindex(): Promise<void> {
-  if (indexing) return Promise.resolve();
+let reindexQueued = false;
+function reindex(force = false): Promise<void> {
+  if (indexing) {
+    // Folder berubah saat sedang mengindeks: ulangi setelah selesai agar perubahan tidak hilang.
+    if (force) reindexQueued = true;
+    return Promise.resolve();
+  }
   indexing = true;
   sendStatus();
   return new Promise<void>(resolve => {
-    const finish = () => { indexing = false; worker = null; sendStatus(); resolve(); };
+    const finish = () => {
+      indexing = false; worker = null; sendStatus(); resolve();
+      if (reindexQueued) { reindexQueued = false; void reindex(); }
+    };
     try {
       // Worker dikeluarkan dari app.asar saat dipaketkan (asarUnpack) agar selalu bisa dimuat.
       const workerFile = path.join(__dirname, 'indexer-worker.js').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
@@ -195,7 +310,7 @@ function reindex(): Promise<void> {
     worker.on('message', (m: { type: string; entries?: never[]; message?: string }) => {
       if (m.type === 'done' && m.entries) {
         files.replaceAll(m.entries);
-        saveCache(path.join(app.getPath('userData'), 'index-cache.json'), m.entries);
+        saveCache(path.join(userData, 'index-cache.json'), m.entries);
         watcher?.stop();
         watcher = new IndexWatcher(files, { roots: config.roots, exclude: config.exclude, skipHidden: config.skipHidden });
         watcher.start();
@@ -207,24 +322,179 @@ function reindex(): Promise<void> {
   });
 }
 
+function startHelper(): void {
+  if (!IS_WIN) return;
+  helper = new WinHelper({
+    command: windowsPowerShell(),
+    args: f => ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', f],
+    scriptFile: path.join(userData, 'helper', 'kilat-helper.ps1'),
+  });
+  helper.start();
+}
+
+async function refreshWindows(): Promise<void> {
+  if (!helper?.isReady || !config.features.windows) return;
+  const list = await helper.request<WinInfo[]>('windows', String(process.pid), 1500);
+  if (!Array.isArray(list)) return;
+  const changed = JSON.stringify(list.map(w => [w.hwnd, w.title])) !== JSON.stringify(windowsCache.map(w => [w.hwnd, w.title]));
+  windowsCache = list;
+  if (changed) win?.webContents.send('refresh');
+}
+
+async function getProcs(): Promise<ProcInfo[] | null> {
+  if (procsCache && Date.now() - procsCache.at < 3000) return procsCache.list;
+  if (!helper) return null;
+  if (!helper.isReady && !(await helper.waitReady(5000))) return null;
+  const list = await helper.request<ProcInfo[]>('procs', '', 4000);
+  if (!Array.isArray(list)) return procsCache?.list ?? null;
+  procsCache = { at: Date.now(), list };
+  return list;
+}
+
+function refreshRates(): void {
+  if (!config.features.currency || !rates.stale) return;
+  void rates.refresh(async url => {
+    const res = await net.fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }).then(() => settingsHost.onStatus?.(status()));
+}
+
+function safeReadClipboard(): string {
+  try { return clipboard.readText(); } catch { return ''; }
+}
+
+async function pollClipboard(): Promise<void> {
+  if (!config.features.clipboard) return;
+  const text = safeReadClipboard();
+  if (text === lastClip) return;
+  lastClip = text;
+  if (!text.trim()) return;
+  // Salinan kata sandi dari pengelola kata sandi tidak dicatat.
+  if (helper?.isReady && (await helper.request<boolean>('clipok', '', 500)) === false) return;
+  clips.add(text);
+}
+
+/** Teks yang disalin/ditempel lewat Kilat sendiri. */
+function recordClip(text: string): void {
+  lastClip = text;
+  if (config.features.clipboard) clips.add(text);
+}
+
+function onTimer(t: { label: string; ms: number }, late: boolean): void {
+  banner.show({
+    kind: 'timer', title: t.label ? `Waktunya: ${t.label}` : 'Timer selesai',
+    body: late ? `Terlewat saat Kilat tidak berjalan · ${formatDuration(t.ms)}` : `${formatDuration(t.ms)} sudah berlalu`,
+  });
+  shell.beep();
+  setTimeout(() => shell.beep(), 400).unref();
+}
+
+// ---------------------------------------------------------------- ikon, aksi, IPC
+
+/** Logo untuk sebuah item: PNG logo Store, target asli shortcut .lnk, ikon exe jendela, atau ikon bawaan file. */
+async function loadIcon(item: Item): Promise<string | null> {
+  try {
+    if (item.iconPath) {
+      const img = nativeImage.createFromPath(item.iconPath);
+      if (!img.isEmpty()) return img.resize({ width: 64, height: 64, quality: 'best' }).toDataURL();
+    }
+    let source = item.iconFile ?? item.path;
+    if (!source) return null;
+    if (IS_WIN && /\.lnk$/i.test(source)) {
+      let info = null;
+      try { info = shell.readShortcutLink(source); } catch { /* shortcut rusak: pakai .lnk */ }
+      source = pickIconSource(source, info, p => fs.existsSync(p));
+    }
+    const img = await app.getFileIcon(source, { size: 'large' });
+    return img.isEmpty() ? null : img.toDataURL();
+  } catch { return null; }
+}
+
 function trusted(e: IpcMainEvent | IpcMainInvokeEvent): boolean {
   return !!win && e.sender === win.webContents;
 }
 
+const VERBS: Partial<Record<Item['action']['type'], string>> = {
+  copy: 'salin', paste: 'tempel', focusWindow: 'pindah', kill: 'tutup paksa', addNote: 'simpan',
+  startTimer: 'mulai', cancelTimer: 'batalkan', system: 'jalankan', kilat: 'jalankan',
+};
+
 function toView(it: Item): ItemView {
+  const a = it.action;
   return {
     id: it.id, category: it.category, title: it.title, subtitle: it.subtitle,
-    confirm: !!it.confirm, canReveal: !!it.path, canCopy: !!it.path || it.category === 'calc',
-    hasIcon: it.category === 'file' || (it.category === 'app' && !!it.path),
+    confirm: !!it.confirm, confirmText: it.confirmText,
+    canReveal: !!it.path,
+    canCopy: !!it.path || it.category === 'calc' || a.type === 'copy' || a.type === 'paste',
+    canDelete: !!it.removable,
+    hasIcon: !it.glyph && (!!it.iconPath || !!it.iconFile || it.category === 'file' || (it.category === 'app' && !!it.path)),
+    glyph: it.glyph,
+    verb: a.type === 'none' ? undefined : VERBS[a.type] ?? 'buka',
   };
 }
 
+function killProcess(image: string): Promise<Outcome> {
+  return new Promise(resolve => {
+    execFile('taskkill.exe', ['/F', '/IM', `${image}.exe`], { windowsHide: true }, (err, _out, stderr) => {
+      procsCache = null;
+      if (err) {
+        const msg = /access is denied|akses ditolak/i.test(String(stderr)) ? 'butuh hak administrator' : String(stderr).trim().slice(0, 140) || err.message;
+        banner.show({ kind: 'error', title: `Gagal menutup ${image}`, body: msg });
+        resolve({ ok: false, error: msg });
+      } else resolve({ ok: true });
+    });
+  });
+}
+
+async function runInternal(a: InternalAction): Promise<Outcome> {
+  switch (a.type) {
+    case 'paste':
+      clipboard.writeText(a.text);
+      recordClip(a.text);
+      // Helper kembali ke jendela sebelumnya lalu menekan Ctrl+V; di luar Windows cukup disalin.
+      if (helper?.isReady) void helper.request('paste', String(prevHwnd), 3000);
+      return { ok: true };
+    case 'focusWindow': {
+      if (!helper?.isReady) return { ok: false, error: 'helper belum siap' };
+      const ok = await helper.request<boolean>('focus', String(a.hwnd), 1500);
+      if (!ok) { void refreshWindows(); return { ok: false, error: 'jendela sudah ditutup' }; }
+      return { ok: true };
+    }
+    case 'kill':
+      if (!IS_WIN) return { ok: false, error: 'hanya di Windows' };
+      return killProcess(a.image);
+    case 'addNote':
+      return notes.add(a.text) ? { ok: true } : { ok: false, error: 'catatan kosong' };
+    case 'startTimer':
+      timers.add(a.ms, a.label);
+      return { ok: true };
+    case 'cancelTimer':
+      return timers.cancel(a.id) ? { ok: true } : { ok: false, error: 'timer sudah selesai' };
+    case 'kilat':
+      if (a.op === 'settings') { hideWindow(true); showSettings(); return { ok: true }; }
+      void reindex(true);
+      return { ok: true };
+  }
+}
+
+function removeEntry(r: Removable): boolean {
+  if (r.store === 'clip') return clips.remove(r.id);
+  if (r.store === 'note') return notes.remove(r.id);
+  return timers.cancel(r.id);
+}
+
 function registerIpc(): void {
-  ipcMain.handle('search', (e, query: unknown, filter: unknown, seq: unknown) => {
+  ipcMain.handle('search', async (e, query: unknown, filter: unknown, seq: unknown) => {
     if (!trusted(e) || typeof query !== 'string' || typeof seq !== 'number') return { seq: 0, results: [] };
     const f: Filter = FILTERS.includes(filter as Filter) ? (filter as Filter) : 'all';
-    const items = search(query.slice(0, 300), f, {
+    const q = query.slice(0, 1000);
+    const procs = parseQuery(q, f, config.features).mode === 'kill' ? await getProcs() : null;
+    const items = search(q, f, {
       files, apps, usage, searchEngine: config.searchEngine, exists: p => fs.existsSync(p),
+      features: config.features, windows: config.features.windows ? windowsCache : [], procs,
+      clips, notes, timers, rates, baseCurrency: config.baseCurrency, shortcuts: config.webShortcuts,
+      pasteOnEnter: config.pasteOnEnter,
     });
     for (const it of items) known.set(it.id, it);
     return { seq, results: items.map(toView) };
@@ -234,15 +504,17 @@ function registerIpc(): void {
     if (!trusted(e) || typeof id !== 'string') return { ok: false, error: 'ditolak' };
     const item = known.get(id);
     if (!item) return { ok: false, error: 'hasil sudah kedaluwarsa' };
-    const m: Mode = mode === 'reveal' || mode === 'copy' ? mode : 'open';
+    const m: Mode = mode === 'reveal' || mode === 'copy' || mode === 'delete' ? mode : 'open';
     const out = await runAction(item, m, confirmed === true, {
       openPath: p => shell.openPath(p),
       openExternal: u => shell.openExternal(u),
       showItemInFolder: p => shell.showItemInFolder(p),
-      copy: t => clipboard.writeText(t),
+      copy: t => { clipboard.writeText(t); recordClip(t); },
       exec: nodeExec,
+      internal: runInternal,
+      remove: removeEntry,
     });
-    if (out.ok) {
+    if (out.ok && !out.keepOpen) {
       if (m === 'open') usage.record(item);
       hideWindow();
     }
@@ -252,22 +524,63 @@ function registerIpc(): void {
   ipcMain.handle('icon', async (e, id: unknown) => {
     if (!trusted(e) || typeof id !== 'string') return null;
     const item = known.get(id);
-    if (!item?.path) return null;
-    if (iconCache.has(item.path)) return iconCache.get(item.path)!;
-    try {
-      const img = await app.getFileIcon(item.path, { size: 'normal' });
-      const url = img.isEmpty() ? null : img.toDataURL();
-      if (iconCache.size > 500) iconCache.clear();
-      iconCache.set(item.path, url);
-      return url;
-    } catch { return null; }
+    if (!item) return null;
+    const key = item.iconPath ?? item.iconFile ?? item.path;
+    if (!key) return null;
+    if (iconCache.has(key)) return iconCache.get(key)!;
+    const url = await loadIcon(item);
+    if (iconCache.size > 800) iconCache.clear();
+    iconCache.set(key, url);
+    return url;
   });
 
-  ipcMain.on('resize', (e, height: unknown) => {
-    if (!trusted(e) || typeof height !== 'number' || !win) return;
-    const h = Math.max(MIN_HEIGHT, Math.min(640, Math.round(height)));
-    const b = win.getBounds();
-    if (b.height !== h) win.setBounds({ ...b, height: h });
+  ipcMain.on('mouse', (e, over: unknown) => {
+    if (!trusted(e) || !win || process.platform === 'linux') return;
+    win.setIgnoreMouseEvents(over !== true, { forward: true });
   });
   ipcMain.on('hide', e => { if (trusted(e)) hideWindow(); });
+  ipcMain.on('hidden', e => { if (trusted(e) && hiding) finishHide(); });
+  ipcMain.on('open-settings', e => { if (trusted(e)) { hideWindow(true); showSettings(); } });
+}
+
+// ---------------------------------------------------------------- pengaturan
+
+const settingsHost: SettingsHost = {
+  dist: DIST,
+  getConfig: () => config,
+  activeHotkey: () => activeHotkey,
+  status,
+  counts: () => ({ clips: clips.size, notes: notes.size, timers: timers.list().length }),
+  ratesUpdated: () => rates.data?.updated ?? null,
+  dataDir: () => userData,
+  save(next) {
+    saveConfig(configFile, next);
+    applyConfig(next);
+    return { activeHotkey };
+  },
+  suspendHotkey(on) {
+    hotkeySuspended = on;
+    registerHotkey();
+  },
+  reindex: () => void reindex(true),
+  clear(kind) {
+    if (kind === 'clipboard') clips.clear();
+    else if (kind === 'notes') notes.clear();
+    else if (kind === 'usage') usage.clear();
+  },
+  openDataDir: () => void shell.openPath(userData),
+  openConfigFile: () => void shell.openPath(configFile),
+  refreshRates: async () => {
+    await rates.refresh(async url => {
+      const res = await net.fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    }, true);
+    return rates.data?.updated ?? null;
+  },
+  version: app.getVersion(),
+};
+
+function showSettings(): void {
+  openSettings(settingsHost);
 }

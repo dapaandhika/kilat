@@ -11,7 +11,7 @@ files:
 asarUnpack:
   - dist/main/indexer-worker.js
 win:
-  icon: assets/icon.png
+  icon: assets/icon.ico
   target:
     - nsis
     - portable

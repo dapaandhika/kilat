@@ -66,14 +66,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const t = await win.$$eval('.row.file .title', els => els.map(e => e.textContent));
     assert.ok(t.every(x => !x.includes('abaikan')), 'node_modules/.rahasia tidak diindeks: ' + t);
 
-    // Tinggi jendela mengikuti isi.
+    // Jendela berukuran tetap; kartu di dalamnya yang beranimasi tingginya.
     await win.fill('#q', 'tugas');
     await win.waitForFunction(() => document.querySelector('.row .title')?.textContent === 'Tugas Akhir Final.docx');
-    await sleep(150);
+    await sleep(250);
     const bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds());
     const cardH = await win.$eval('#card', e => e.getBoundingClientRect().height);
-    assert.equal(bounds.height, Math.round(cardH + 20));
     assert.equal(bounds.width, 680);
+    assert.ok(cardH > 100 && cardH <= bounds.height, `kartu (${cardH}) muat di jendela (${bounds.height})`);
+    assert.equal(await win.$eval('#card', e => getComputedStyle(e).opacity), '1', 'kartu terlihat penuh');
 
     // Watcher: file baru langsung bisa dicari.
     const baru = mk('Documents/Proposal Skripsi Baru.pdf');
@@ -108,6 +109,51 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await win.keyboard.press('Escape');
     await sleep(200);
     assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), false);
+
+    // Riwayat clipboard: teks yang disalin muncul lewat awalan "c ".
+    await app.evaluate(({ clipboard }) => clipboard.writeText('nomor resi JNE 0123456789'));
+    await sleep(1000);
+    await app.evaluate(({ app }) => app.emit('second-instance'));
+    await sleep(250);
+    await win.fill('#q', 'c resi');
+    await win.waitForFunction(() => [...document.querySelectorAll('.row .title')].some(e => e.textContent.includes('0123456789')), null, { timeout: 3000 });
+
+    // Timer: "timer 1s" memunculkan banner di pojok layar.
+    await win.fill('#q', 'timer 1s teh');
+    await win.waitForFunction(() => document.querySelector('.row.sel')?.classList.contains('timer'), null, { timeout: 3000 });
+    await win.keyboard.press('Enter');
+    let banner = null;
+    for (let i = 0; i < 40 && !banner; i++) {
+      await sleep(100);
+      banner = await app.evaluate(({ BrowserWindow }) => {
+        const w = BrowserWindow.getAllWindows().find(x => x.webContents.getURL().includes('banner'));
+        return w && w.isVisible() ? w.getBounds() : null;
+      });
+    }
+    assert.ok(banner, 'banner timer muncul');
+
+    // Jendela Pengaturan: Ctrl+, membukanya; mengubah tema tersimpan ke config.json.
+    await app.evaluate(({ app }) => app.emit('second-instance'));
+    await sleep(250);
+    await win.keyboard.press('Control+Comma');
+    let sw = null;
+    for (let i = 0; i < 40 && !sw; i++) {
+      await sleep(100);
+      sw = app.windows().find(w => w.url().includes('settings'));
+    }
+    assert.ok(sw, 'jendela pengaturan terbuka');
+    await sw.waitForSelector('input[name=theme][value=dark]');
+    await sw.click('input[name=theme][value=dark]');
+    let saved = null;
+    for (let i = 0; i < 30; i++) {
+      await sleep(100);
+      saved = JSON.parse(fs.readFileSync(path.join(userData, 'config.json'), 'utf8'));
+      if (saved.theme === 'dark') break;
+    }
+    assert.equal(saved.theme, 'dark', 'tema tersimpan');
+    assert.equal(await app.evaluate(({ nativeTheme }) => nativeTheme.themeSource), 'dark');
+    assert.equal(await sw.evaluate(() => typeof require), 'undefined');
+    await sw.close();
 
     // Konfigurasi default dan cache indeks tertulis di folder userData.
     assert.ok(fs.existsSync(path.join(userData, 'config.json')), 'config.json dibuat');

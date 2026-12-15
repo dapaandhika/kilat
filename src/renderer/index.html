@@ -12,17 +12,17 @@
       <svg id="mag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
       <input id="q" type="text" autocomplete="off" spellcheck="false" autofocus
              placeholder="Cari aplikasi, file, hitung, atau ketik perintah…" aria-label="Kotak pencarian" aria-controls="list" />
-      <div id="chips" role="tablist" aria-label="Filter"></div>
+      <button id="filter" type="button" tabindex="-1" aria-label="Filter (Tab untuk ganti)"><span id="filter-label">Semua</span><kbd>Tab</kbd></button>
     </div>
-    <ul id="list" role="listbox" aria-label="Hasil"></ul>
-    <div id="foot" hidden>
-      <span><kbd>↑</kbd><kbd>↓</kbd> pilih</span>
-      <span><kbd>Enter</kbd> buka</span>
-      <span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> lokasi</span>
-      <span><kbd>Alt</kbd>+<kbd>1–9</kbd> cepat</span>
-      <span><kbd>Tab</kbd> filter</span>
-      <span><kbd>Esc</kbd> tutup</span>
-      <span id="status"></span>
+    <div id="res">
+      <div id="scroller">
+        <div id="hl" aria-hidden="true"></div>
+        <ul id="list" role="listbox" aria-label="Hasil"></ul>
+      </div>
+      <div id="foot">
+        <span id="keys"></span>
+        <span id="status"></span>
+      </div>
     </div>
   </main>
   <script src="renderer.js"></script>

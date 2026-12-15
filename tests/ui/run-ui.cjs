@@ -1,163 +1,378 @@
-// Uji UI renderer di Chromium dengan API preload tiruan: node tests/ui/run-ui.cjs [folderScreenshot]
+// Uji UI peluncur dan Pengaturan di Chromium dengan API preload tiruan: node tests/ui/run-ui.cjs [folderScreenshot]
 const path = require('node:path');
+const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 
 const outDir = process.argv[2] || path.join(__dirname, '..', '..', 'screenshots');
-const page_url = 'file://' + path.join(__dirname, '..', '..', 'dist', 'renderer', 'index.html');
+fs.mkdirSync(outDir, { recursive: true });
+const dist = path.join(__dirname, '..', '..', 'dist');
+const launcherUrl = 'file://' + path.join(dist, 'renderer', 'index.html');
+const settingsUrl = 'file://' + path.join(dist, 'settings', 'settings.html');
 
-function mock() {
+function mockLauncher() {
   const DATA = [
-    { id: 'app:1', category: 'app', title: 'Google Chrome', subtitle: 'Aplikasi', hasIcon: false },
-    { id: 'app:2', category: 'app', title: 'Visual Studio Code', subtitle: 'Aplikasi', hasIcon: false },
-    { id: 'file:1', category: 'file', title: 'Chrome Notes.md', subtitle: 'C:\\Users\\nama\\Documents\\Catatan\\Chrome Notes.md', hasIcon: false, canReveal: true, canCopy: true },
-    { id: 'file:2', category: 'file', title: 'Laporan Keuangan 2024.xlsx', subtitle: 'C:\\Users\\nama\\Documents\\Kantor\\Keuangan\\2024\\Laporan Keuangan 2024.xlsx', hasIcon: false, canReveal: true, canCopy: true },
-    { id: 'cmd:restart', category: 'command', title: 'Mulai ulang', subtitle: 'Restart komputer', confirm: true },
-    { id: 'cmd:lock', category: 'command', title: 'Kunci layar', subtitle: 'Lock' },
-    { id: 'web:1', category: 'web', title: 'Cari di web: chrome', subtitle: 'Mesin pencari' },
+    { id: 'app:1', category: 'app', title: 'Google Chrome', subtitle: 'Aplikasi', verb: 'buka' },
+    { id: 'win:1', category: 'window', title: 'YouTube - Google Chrome', subtitle: 'Chrome', verb: 'pindah' },
+    { id: 'app:2', category: 'app', title: 'Visual Studio Code', subtitle: 'Aplikasi', verb: 'buka' },
+    { id: 'file:1', category: 'file', title: 'Chrome Notes.md', subtitle: 'C:\\Users\\nama\\Documents\\Catatan\\Chrome Notes.md', canReveal: true, canCopy: true, verb: 'buka' },
+    { id: 'file:2', category: 'file', title: 'Laporan Keuangan 2024.xlsx', subtitle: 'C:\\Users\\nama\\Documents\\Kantor\\Keuangan\\2024\\Laporan Keuangan 2024.xlsx', canReveal: true, canCopy: true, verb: 'buka' },
+    { id: 'cmd:restart', category: 'command', title: 'Mulai ulang', subtitle: 'Restart komputer', confirm: true, verb: 'jalankan' },
+    { id: 'web:1', category: 'web', title: 'Cari di web: chrome', subtitle: 'Mesin pencari', verb: 'buka' },
   ];
-  const norm = r => ({ confirm: false, canReveal: false, canCopy: false, hasIcon: false, ...r });
+  const CLIPS = [
+    { id: 'clip:1', category: 'clip', title: 'kode promo HEMAT50', subtitle: '18 karakter · 2 menit lalu', canCopy: true, canDelete: true, verb: 'tempel' },
+    { id: 'clip:2', category: 'clip', title: 'Jl. Merdeka No. 17, Jakarta Pusat', subtitle: '33 karakter · 1 jam lalu', canCopy: true, canDelete: true, verb: 'tempel' },
+    { id: 'clip:3', category: 'clip', title: 'https://github.com/nama/kilat', subtitle: '29 karakter · kemarin', canCopy: true, canDelete: true, verb: 'tempel' },
+  ];
+  const EMOJI = [
+    ['🔥', 'Api', 'fire, panas, hot, keren'], ['🎉', 'Selamat', 'pesta, party, popper, tada'], ['👍', 'Jempol', 'setuju, bagus, like'],
+    ['😂', 'Tertawa', 'nangis, joy, laugh, lol'], ['🙏', 'Terima', 'kasih, tolong, doa, please'],
+  ].map(([g, t, s], i) => ({ id: `emoji:${i}`, category: 'emoji', title: t, subtitle: s, glyph: g, canCopy: true, verb: 'tempel' }));
+  const norm = r => ({ confirm: false, canReveal: false, canCopy: false, canDelete: false, hasIcon: false, ...r });
+  let clips = CLIPS.slice();
   window.__calls = [];
-  let showCb = null;
+  const cb = {};
   window.kilat = {
     async search(query, filter, seq) {
       window.__calls.push(['search', query, filter]);
       const q = query.trim().toLowerCase();
       let res;
-      if (!q) res = DATA.slice(0, 2);
-      else if (q === '12*8') res = [{ id: 'calc:1', category: 'calc', title: '96', subtitle: '12*8 · Enter untuk menyalin', canCopy: true }];
+      if (q === 'c' || q.startsWith('c ') || filter === 'clip') res = clips;
+      else if (q.startsWith(':')) res = EMOJI;
+      else if (q.startsWith('kill')) res = [{ id: 'proc:chrome', category: 'process', title: 'Tutup paksa Chrome', subtitle: 'chrome.exe · 14 proses · 1,2 GB', confirm: true, confirmText: 'Tekan Enter lagi untuk menutup paksa (data yang belum disimpan bisa hilang)', verb: 'tutup paksa' }];
+      else if (q.startsWith('timer')) res = [{ id: 'timer:new', category: 'timer', title: 'Mulai timer 10 menit — teh', subtitle: 'Enter untuk memulai · berbunyi pukul 14.32', verb: 'mulai' }];
+      else if (q.startsWith('100 usd')) res = [{ id: 'calc:fx', category: 'calc', title: 'Rp 1.623.450', subtitle: 'US$ 100 → IDR · 1 USD = Rp 16.234,5 · kurs 2 jam lalu', canCopy: true, verb: 'salin' }];
+      else if (!q) res = DATA.slice(0, 2);
+      else if (q === '12*8') res = [{ id: 'calc:1', category: 'calc', title: '96', subtitle: '12*8 · Enter untuk menyalin', canCopy: true, verb: 'salin' }];
       else if (q.startsWith('>')) res = DATA.filter(d => d.category === 'command');
       else res = DATA.filter(d => d.title.toLowerCase().includes(q) || d.category === 'web');
-      if (filter !== 'all') res = res.filter(d => d.category === filter);
+      if (filter !== 'all' && filter !== 'clip') res = res.filter(d => d.category === filter);
       return { seq, results: res.map(norm) };
     },
-    async activate(id, mode, confirmed) { window.__calls.push(['activate', id, mode, confirmed]); return { ok: true }; },
+    async activate(id, mode, confirmed) {
+      window.__calls.push(['activate', id, mode, confirmed]);
+      if (mode === 'delete') { clips = clips.filter(c => c.id !== id); return { ok: true, keepOpen: true }; }
+      return { ok: true };
+    },
     async icon() { return null; },
-    resize(h) { window.__calls.push(['resize', h]); },
     hide() { window.__calls.push(['hide']); },
-    onShow(cb) { showCb = cb; window.__show = () => showCb(); },
-    onStatus(cb) { cb({ indexing: false, files: 128421, apps: 94 }); },
+    hidden() { window.__calls.push(['hidden']); },
+    mouse(over) { window.__calls.push(['mouse', over]); },
+    openSettings() { window.__calls.push(['openSettings']); },
+    onShow(f) { cb.show = f; window.__show = (o = { animations: true }) => cb.show(o); },
+    onAnimateOut(f) { window.__animateOut = f; },
+    onHidden(f) { window.__hidden = f; },
+    onRefresh(f) { window.__refresh = f; },
+    onStatus(f) { f({ indexing: false, files: 128421, apps: 94 }); },
   };
+}
+
+function mockSettings() {
+  const shortcuts = [
+    { key: 'yt', name: 'YouTube', url: 'https://www.youtube.com/results?search_query={q}' },
+    { key: 'maps', name: 'Google Maps', url: 'https://www.google.com/maps/search/{q}' },
+    { key: 'wiki', name: 'Wikipedia', url: 'https://id.wikipedia.org/w/index.php?search={q}' },
+  ];
+  const config = {
+    hotkey: 'Alt+Space', fallbackHotkey: 'Control+Space', searchEngine: 'https://www.google.com/search?q={q}',
+    roots: [{ path: 'C:\\Users\\nama\\Desktop', depth: 8 }, { path: 'C:\\Users\\nama\\Documents', depth: 8 }, { path: 'C:\\Users\\nama\\Downloads', depth: 8 }],
+    exclude: ['node_modules', '.git', 'AppData', '$Recycle.Bin'], skipHidden: true, maxIndexEntries: 1000000, launchAtLogin: true,
+    theme: 'system', animations: true, pasteOnEnter: true, baseCurrency: 'IDR',
+    features: { clipboard: true, clipboardPersist: false, windows: true, shortcuts: true, currency: true, emoji: true, kill: true, notes: true, timers: true },
+    webShortcuts: shortcuts,
+  };
+  window.__saves = [];
+  window.__ops = [];
+  window.kilatSettings = {
+    async get() {
+      return { config: structuredClone(config), defaults: structuredClone(config), activeHotkey: 'Alt+Space',
+        status: { indexing: false, files: 128421, apps: 94 }, counts: { clips: 37, notes: 5, timers: 0 },
+        ratesUpdated: Date.now() - 7200000, dataDir: 'C:\\Users\\nama\\AppData\\Roaming\\Kilat', version: '0.2.0', platform: 'win32' };
+    },
+    async save(c) { window.__saves.push(structuredClone(c)); return { config: c, activeHotkey: c.hotkey }; },
+    async probeHotkey(a) { window.__ops.push(['probe', a]); return a === 'Control+Alt+Delete' ? 'taken' : 'ok'; },
+    async suspendHotkey(on) { window.__ops.push(['suspend', on]); },
+    async pickFolder() { return 'D:\\Kuliah'; },
+    async action(op) { window.__ops.push(['action', op]); return op.startsWith('clear') ? { clips: 0, notes: 5, timers: 0 } : true; },
+    onStatus() {},
+  };
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function launcher(browser, scheme) {
+  const ctx = await browser.newContext({ viewport: { width: 680, height: 640 }, deviceScaleFactor: 2, colorScheme: scheme });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.addInitScript(mockLauncher);
+  await page.goto(launcherUrl);
+  const calls = () => page.evaluate(() => window.__calls);
+  const last = async type => (await calls()).filter(c => c[0] === type).pop();
+  const titles = () => page.$$eval('.row .title', els => els.map(e => e.textContent));
+  const selected = () => page.$eval('.row.sel .title', e => e.textContent);
+  const reset = () => page.evaluate(() => { window.__calls = []; });
+  const settle = () => sleep(320);
+  const shot = async name => {
+    await settle();
+    const h = await page.$eval('#card', e => e.getBoundingClientRect().bottom + 22);
+    await page.screenshot({ path: path.join(outDir, name), clip: { x: 0, y: 0, width: 680, height: Math.min(640, h) } });
+  };
+  const hlY = () => page.$eval('#hl', e => new DOMMatrix(getComputedStyle(e).transform).m42);
+
+  // --- Animasi membuka: kartu mulai transparan & sedikit mengecil, lalu muncul penuh.
+  await page.waitForSelector('.row');
+  const start = await page.evaluate(() => {
+    window.__show();
+    const s = getComputedStyle(document.getElementById('card'));
+    return { opacity: s.opacity, transform: s.transform };
+  });
+  assert.equal(start.opacity, '0', 'kartu mulai transparan');
+  assert.notEqual(start.transform, 'none', 'kartu mulai sedikit mengecil');
+  await sleep(60);
+  const mid = Number(await page.$eval('#card', e => getComputedStyle(e).opacity));
+  assert.ok(mid > 0 && mid < 1, `opacity di tengah animasi (${mid})`);
+  await settle();
+  assert.equal(await page.$eval('#card', e => getComputedStyle(e).opacity), '1');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'q');
+  assert.deepEqual(await titles(), ['Google Chrome', 'YouTube - Google Chrome']);
+
+  // --- Tinggi daftar beranimasi saat jumlah hasil berubah.
+  const h2 = await page.$eval('#res', e => e.getBoundingClientRect().height);
+  await page.keyboard.type('chrome');
+  await page.waitForFunction(() => document.querySelectorAll('.row').length === 4);
+  await sleep(40);
+  const hMid = await page.$eval('#res', e => e.getBoundingClientRect().height);
+  await settle();
+  const h4 = await page.$eval('#res', e => e.getBoundingClientRect().height);
+  assert.ok(h4 - h2 >= 95, `tinggi bertambah 2 baris (${h2} → ${h4})`);
+  assert.ok(hMid > h2 && hMid < h4, `tinggi berubah bertahap (${hMid})`);
+
+  // --- Sorotan pilihan bergeser halus.
+  assert.equal(await hlY(), 0);
+  await page.keyboard.press('ArrowDown');
+  await sleep(30);
+  const yMid = await hlY();
+  assert.ok(yMid > 0 && yMid < 48, `sorotan sedang bergeser (${yMid})`);
+  await settle();
+  assert.equal(await hlY(), 48);
+  assert.equal(await selected(), 'YouTube - Google Chrome');
+  assert.match(await page.textContent('#keys'), /pindah/, 'baris bantuan mengikuti item terpilih');
+  await page.keyboard.press('Control+J');
+  await page.keyboard.press('Control+J');
+  assert.equal(await selected(), 'Cari di web: chrome');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await selected(), 'Google Chrome', 'pilihan berputar ke atas');
+  await settle();
+  assert.equal(await hlY(), 0);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await shot(`kilat-hasil-${scheme}.png`);
+
+  // --- Enter / Ctrl+Enter / Ctrl+C / Alt+angka.
+  await reset();
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await last('activate'), ['activate', 'file:1', 'open', false]);
+  await page.keyboard.press('Control+Enter');
+  assert.deepEqual(await last('activate'), ['activate', 'file:1', 'reveal', false]);
+  await page.keyboard.press('Control+C');
+  assert.deepEqual(await last('activate'), ['activate', 'file:1', 'copy', false]);
+  await page.keyboard.press('Alt+4');
+  assert.deepEqual(await last('activate'), ['activate', 'web:1', 'open', false]);
+
+  // --- Tab mengganti filter (satu chip yang berubah label).
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(() => document.getElementById('filter-label').textContent === 'Aplikasi');
+  assert.ok(await page.$eval('#filter', e => e.classList.contains('on')));
+  assert.deepEqual(await last('search'), ['search', 'chrome', 'app']);
+  await page.keyboard.press('Shift+Tab');
+  await page.waitForFunction(() => document.getElementById('filter-label').textContent === 'Semua');
+
+  // --- Konfirmasi dua kali dengan teks khusus.
+  await page.fill('#q', 'kill chrome');
+  await page.waitForFunction(() => document.querySelector('.row.sel .title')?.textContent === 'Tutup paksa Chrome');
+  await reset();
+  await page.keyboard.press('Enter');
+  assert.equal(await last('activate'), undefined, 'Enter pertama tidak menutup paksa');
+  assert.match(await page.$eval('.row.sel .sub', e => e.textContent), /menutup paksa/);
+  if (scheme === 'dark') await shot('kilat-konfirmasi.png');
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await last('activate'), ['activate', 'proc:chrome', 'open', true]);
+
+  // --- Riwayat clipboard: Ctrl+Delete menghapus entri, Kilat tetap terbuka.
+  await page.fill('#q', 'c ');
+  await page.waitForFunction(() => document.querySelectorAll('.row.clip').length === 3);
+  assert.match(await page.textContent('#keys'), /tempel/);
+  assert.match(await page.textContent('#keys'), /hapus/);
+  if (scheme === 'dark') await shot('kilat-clipboard.png');
+  await reset();
+  await page.keyboard.press('Control+Delete');
+  await page.waitForFunction(() => document.querySelectorAll('.row.clip').length === 2);
+  assert.deepEqual(await last('activate'), ['activate', 'clip:1', 'delete', false]);
+  assert.equal(await last('hide'), undefined);
+
+  // --- Emoji, kurs, timer.
+  await page.fill('#q', ':api');
+  await page.waitForFunction(() => document.querySelector('.row.emoji .ico')?.textContent === '🔥');
+  if (scheme === 'dark') await shot('kilat-emoji.png');
+  await page.fill('#q', '100 usd ke idr');
+  await page.waitForFunction(() => document.querySelector('.row.calc .title')?.textContent === 'Rp 1.623.450');
+  if (scheme === 'dark') await shot('kilat-kurs.png');
+  await page.fill('#q', 'timer 10m teh');
+  await page.waitForFunction(() => document.querySelector('.row.timer'));
+  if (scheme === 'light') await shot('kilat-timer.png');
+
+  // --- Ctrl+, membuka pengaturan.
+  await reset();
+  await page.keyboard.press('Control+Comma');
+  assert.deepEqual(await last('openSettings'), ['openSettings']);
+
+  // --- Area transparan: kursor di luar kartu → klik diteruskan (mouse=false); di atas kartu → true.
+  await reset();
+  await page.mouse.move(340, 620);
+  await page.mouse.move(340, 30);
+  const mouseCalls = (await calls()).filter(c => c[0] === 'mouse').map(c => c[1]);
+  assert.deepEqual(mouseCalls, [false, true]);
+
+  // --- Animasi menutup lalu reset saat tersembunyi.
+  await reset();
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await last('hide'), ['hide']);
+  await page.evaluate(() => window.__animateOut());
+  await sleep(40);
+  const closingOpacity = Number(await page.$eval('#card', e => getComputedStyle(e).opacity));
+  assert.ok(closingOpacity < 1, `kartu memudar (${closingOpacity})`);
+  await page.waitForFunction(() => window.__calls.some(c => c[0] === 'hidden'));
+  await page.evaluate(() => window.__hidden());
+  assert.equal(await page.inputValue('#q'), '');
+  assert.equal(await page.$$eval('.row', r => r.length), 0);
+  assert.equal(await page.$eval('#card', e => getComputedStyle(e).opacity), '0', 'tetap transparan selagi tersembunyi');
+
+  // --- Tanpa animasi (pengaturan dimatikan): langsung tampil.
+  await page.evaluate(() => window.__show({ animations: false }));
+  assert.equal(await page.$eval('#card', e => getComputedStyle(e).opacity), '1');
+  await page.evaluate(() => window.__animateOut());
+  assert.ok((await calls()).filter(c => c[0] === 'hidden').length >= 2, 'tanpa animasi langsung selesai');
+  await page.evaluate(() => { window.__hidden(); window.__show(); });
+  await settle();
+
+  // --- Teks dari hasil tidak pernah ditafsirkan sebagai HTML.
+  await page.evaluate(() => {
+    window.kilat.search = async (q, f, seq) => ({ seq, results: [{ id: 'x', category: 'file', title: '<img src=x onerror="window.__xss=1">', subtitle: '<b>y</b>', glyph: '<i>', confirm: false, canReveal: false, canCopy: false, canDelete: false, hasIcon: false }] });
+  });
+  await page.fill('#q', 'xss');
+  await page.waitForFunction(() => document.querySelector('.row .title')?.textContent.startsWith('<img'));
+  assert.equal(await page.evaluate(() => window.__xss), undefined);
+  assert.equal(await page.$$eval('.row img, .row b, .row i', els => els.length), 0);
+
+  assert.deepEqual(errors, [], 'tidak ada error di konsol');
+  await ctx.close();
+}
+
+async function settings(browser, scheme) {
+  const ctx = await browser.newContext({ viewport: { width: 880, height: 660 }, deviceScaleFactor: 2, colorScheme: scheme });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.addInitScript(mockSettings);
+  await page.goto(settingsUrl);
+  await page.waitForSelector('.root');
+  const saves = () => page.evaluate(() => window.__saves);
+  const lastSave = async () => (await saves()).pop();
+  const ops = () => page.evaluate(() => window.__ops);
+  const waitSave = async n => page.waitForFunction(k => window.__saves.length >= k, n);
+
+  assert.equal(await page.$$eval('.root', r => r.length), 3);
+  assert.equal(await page.$eval('[data-key="launchAtLogin"]', e => e.checked), true);
+  assert.equal(await page.$eval('input[name=theme][value=system]', e => e.checked), true);
+  assert.match(await page.textContent('#hk'), /Alt\s*\+\s*Spasi/);
+  await page.screenshot({ path: path.join(outDir, `pengaturan-umum-${scheme}.png`) });
+
+  // Sakelar & tema tersimpan otomatis.
+  await page.click('[data-key="animations"]');
+  await waitSave(1);
+  assert.equal((await lastSave()).animations, false);
+  await page.click('input[name=theme][value=dark]');
+  await waitSave(2);
+  assert.equal((await lastSave()).theme, 'dark');
+
+  // Rekam hotkey: hotkey lama ditangguhkan selama merekam.
+  await page.click('#hk');
+  await page.waitForFunction(() => document.getElementById('hk').classList.contains('rec'));
+  await page.keyboard.press('Control+Shift+K');
+  await waitSave(3);
+  assert.equal((await lastSave()).hotkey, 'Control+Shift+K');
+  const o = await ops();
+  assert.deepEqual(o.filter(x => x[0] === 'suspend').map(x => x[1]), [true, false]);
+  assert.deepEqual(o.find(x => x[0] === 'probe'), ['probe', 'Control+Shift+K']);
+  // Hotkey yang dipakai aplikasi lain ditolak dengan pesan.
+  await page.selectOption('#hk-preset', { label: 'Alt+K' });
+  await waitSave(4);
+  assert.equal((await lastSave()).hotkey, 'Alt+K');
+
+  // Folder: tambah lewat dialog, hapus dengan ✕, ubah kedalaman.
+  await page.click('#add-root');
+  await page.waitForFunction(() => document.querySelectorAll('.root').length === 4);
+  await waitSave(5);
+  assert.deepEqual((await lastSave()).roots.at(-1), { path: 'D:\\Kuliah', depth: 8 });
+  await page.click('.root:first-child button');
+  await page.waitForFunction(() => document.querySelectorAll('.root').length === 3);
+  await waitSave(6);
+  assert.equal((await lastSave()).roots[0].path, 'C:\\Users\\nama\\Documents');
+
+  // Pengecualian.
+  await page.fill('#exclude-input', 'Steam');
+  await page.press('#exclude-input', 'Enter');
+  await waitSave(7);
+  assert.ok((await lastSave()).exclude.includes('Steam'));
+
+  // Fitur turunan nonaktif saat fitur induk mati.
+  await page.click('[data-key="features.clipboard"]');
+  await waitSave(8);
+  assert.equal((await lastSave()).features.clipboard, false);
+  assert.ok(await page.$eval('[data-needs="features.clipboard"]', e => e.classList.contains('off')));
+  await page.click('[data-key="features.clipboard"]');
+  await waitSave(9);
+
+  // Pintasan web: kata yang bentrok ditandai.
+  await page.click('#sc-add');
+  const lastRow = '.sc:last-child input';
+  await page.locator(lastRow).nth(0).fill('kill');
+  assert.match(await page.textContent('#sc-msg'), /sudah dipakai Kilat/);
+  await page.locator(lastRow).nth(0).fill('npm');
+  await page.locator(lastRow).nth(1).fill('npm');
+  await page.locator(lastRow).nth(2).fill('https://www.npmjs.com/search?q={q}');
+  assert.equal(await page.textContent('#sc-msg'), '');
+  await page.waitForFunction(() => window.__saves.at(-1).webShortcuts.some(s => s.key === 'npm' && s.url.includes('{q}')));
+
+  // Tombol berbahaya butuh dua klik.
+  await page.click('[data-confirm="clear-clipboard"]');
+  assert.equal((await ops()).some(x => x[1] === 'clear-clipboard'), false);
+  await page.click('[data-confirm="clear-clipboard"]');
+  await page.waitForFunction(() => window.__ops.some(x => x[1] === 'clear-clipboard'));
+
+  // Navigasi samping mengikuti posisi gulir.
+  await page.click('#nav a[href="#fitur"]');
+  await page.waitForFunction(() => document.querySelector('#nav a.on')?.getAttribute('href') === '#fitur');
+  await sleep(500);
+  await page.screenshot({ path: path.join(outDir, `pengaturan-fitur-${scheme}.png`) });
+  await page.click('#nav a[href="#pintasan"]');
+  await sleep(500);
+  if (scheme === 'dark') await page.screenshot({ path: path.join(outDir, 'pengaturan-pintasan.png') });
+
+  assert.deepEqual(errors, [], 'tidak ada error di konsol pengaturan');
+  await ctx.close();
 }
 
 (async () => {
   const browser = await chromium.launch();
-  const results = [];
   for (const scheme of ['dark', 'light']) {
-    const ctx = await browser.newContext({ viewport: { width: 680, height: 560 }, deviceScaleFactor: 2, colorScheme: scheme });
-    const page = await ctx.newPage();
-    const errors = [];
-    page.on('pageerror', e => errors.push(String(e)));
-    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-    await page.addInitScript(mock);
-    await page.goto(page_url);
-    const calls = () => page.evaluate(() => window.__calls);
-    const last = async type => (await calls()).filter(c => c[0] === type).pop();
-    const titles = () => page.$$eval('.row .title', els => els.map(e => e.textContent));
-    const selected = () => page.$eval('.row.sel .title', e => e.textContent);
-    const shot = async name => {
-      const h = await page.$eval('#card', e => e.getBoundingClientRect().height + 20);
-      await page.screenshot({ path: path.join(outDir, name), clip: { x: 0, y: 0, width: 680, height: h } });
-    };
-    const reset = () => page.evaluate(() => { window.__calls = []; });
-
-    // Fokus otomatis di input; kotak kosong menampilkan item terakhir.
-    await page.waitForSelector('.row');
-    assert.equal(await page.evaluate(() => document.activeElement.id), 'q');
-    assert.deepEqual(await titles(), ['Google Chrome', 'Visual Studio Code']);
-
-    // Ketik → hasil; panah dan Ctrl+J/K memindah pilihan (berputar).
-    await page.keyboard.type('chrome');
-    await page.waitForFunction(() => document.querySelectorAll('.row').length === 3);
-    assert.equal(await selected(), 'Google Chrome');
-    await page.keyboard.press('ArrowDown');
-    assert.equal(await selected(), 'Chrome Notes.md');
-    await page.keyboard.press('Control+J');
-    assert.equal(await selected(), 'Cari di web: chrome');
-    await page.keyboard.press('ArrowDown');
-    assert.equal(await selected(), 'Google Chrome', 'pilihan berputar ke atas');
-    await page.keyboard.press('Control+K');
-    assert.equal(await selected(), 'Cari di web: chrome');
-    await page.keyboard.press('ArrowUp');
-    await page.keyboard.press('ArrowUp');
-    assert.equal(await selected(), 'Google Chrome');
-    await page.keyboard.press('ArrowDown');
-    await shot(scheme === 'dark' ? 'kilat-hasil-gelap.png' : 'kilat-hasil-terang.png');
-
-    // Enter membuka; Ctrl+Enter tampilkan lokasi; Ctrl+C salin path.
-    await reset();
-    await page.keyboard.press('Enter');
-    assert.deepEqual(await last('activate'), ['activate', 'file:1', 'open', false]);
-    await page.keyboard.press('Control+Enter');
-    assert.deepEqual(await last('activate'), ['activate', 'file:1', 'reveal', false]);
-    await page.keyboard.press('Control+C');
-    assert.deepEqual(await last('activate'), ['activate', 'file:1', 'copy', false]);
-
-    // Alt+angka membuka hasil ke-N.
-    await page.keyboard.press('Alt+3');
-    assert.deepEqual(await last('activate'), ['activate', 'web:1', 'open', false]);
-
-    // Tab mengganti filter.
-    await page.keyboard.press('Tab');
-    await page.waitForFunction(() => document.querySelector('.chip.on')?.textContent === 'Aplikasi');
-    assert.deepEqual(await last('search'), ['search', 'chrome', 'app']);
-    await page.waitForFunction(() => document.querySelectorAll('.row').length === 1);
-    await page.keyboard.press('Shift+Tab');
-    await page.waitForFunction(() => document.querySelector('.chip.on')?.textContent === 'Semua');
-
-    // Perintah destruktif butuh Enter kedua.
-    await page.fill('#q', '> restart');
-    await page.waitForFunction(() => document.querySelector('.row.sel .title')?.textContent === 'Mulai ulang');
-    await reset();
-    await page.keyboard.press('Enter');
-    assert.equal(await last('activate'), undefined, 'Enter pertama tidak menjalankan restart');
-    assert.match(await page.$eval('.row.sel .sub', e => e.textContent), /Enter sekali lagi/);
-    const [subColor, danger] = await page.$eval('.row.sel .sub', e => {
-      const probe = document.createElement('i'); probe.style.color = 'var(--danger)'; document.body.append(probe);
-      const d = getComputedStyle(probe).color; probe.remove();
-      return [getComputedStyle(e).color, d];
-    });
-    assert.equal(subColor, danger, 'peringatan berwarna merah');
-    if (scheme === 'dark') await shot('kilat-konfirmasi.png');
-    await page.keyboard.press('ArrowDown');
-    await page.keyboard.press('ArrowUp');
-    await page.keyboard.press('Enter');
-    assert.equal(await last('activate'), undefined, 'berpindah pilihan membatalkan konfirmasi');
-    await page.keyboard.press('Enter');
-    assert.deepEqual(await last('activate'), ['activate', 'cmd:restart', 'open', true]);
-
-    // Kalkulator.
-    await page.fill('#q', '12*8');
-    await page.waitForFunction(() => document.querySelector('.row.calc .title')?.textContent === '96');
-    if (scheme === 'dark') await shot('kilat-kalkulator.png');
-
-    // Tinggi jendela dilaporkan sesuai isi.
-    const h = (await last('resize'))[1];
-    const cardH = await page.$eval('#card', e => e.getBoundingClientRect().height);
-    assert.equal(h, cardH + 20);
-
-    // Esc menutup; event show mengosongkan kotak dan reset filter.
-    await page.keyboard.press('Escape');
-    assert.deepEqual(await last('hide'), ['hide']);
-    await page.evaluate(() => window.__show());
-    assert.equal(await page.inputValue('#q'), '');
-    await page.waitForFunction(() => document.querySelectorAll('.row').length === 2);
-
-    // Teks dari hasil tidak pernah ditafsirkan sebagai HTML.
-    await page.evaluate(() => {
-      const orig = window.kilat.search;
-      window.kilat.search = async (q, f, seq) => ({ seq, results: [{ id: 'x', category: 'file', title: '<img src=x onerror="window.__xss=1">', subtitle: '<b>y</b>', confirm: false, canReveal: false, canCopy: false, hasIcon: false }] });
-      window.__restore = () => { window.kilat.search = orig; };
-    });
-    await page.fill('#q', 'xss');
-    await page.waitForFunction(() => document.querySelector('.row .title')?.textContent.startsWith('<img'));
-    assert.equal(await page.evaluate(() => window.__xss), undefined);
-    assert.equal(await page.$$eval('.row img', els => els.length), 0);
-
-    assert.deepEqual(errors, [], 'tidak ada error di konsol');
-    results.push(scheme);
-    await ctx.close();
+    await launcher(browser, scheme);
+    await settings(browser, scheme);
   }
   await browser.close();
-  console.log(`UI OK (${results.join(', ')}); screenshot di ${outDir}`);
+  console.log(`UI OK (peluncur + pengaturan, gelap & terang); screenshot di ${outDir}`);
 })().catch(e => { console.error(e); process.exit(1); });

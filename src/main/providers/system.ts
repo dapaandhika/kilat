@@ -27,6 +27,10 @@ export const SYSTEM_COMMANDS: SystemCommand[] = [
     action: { type: 'system', command: 'recyclebin' }, exec: { file: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-Command', 'Clear-RecycleBin -Force -ErrorAction SilentlyContinue'] } },
   { id: 'settings', title: 'Pengaturan Windows', subtitle: 'Buka Settings', keywords: ['pengaturan', 'settings', 'setting', 'control'], confirm: false,
     action: { type: 'url', url: 'ms-settings:' } },
+  { id: 'kilat-settings', title: 'Pengaturan Kilat', subtitle: 'Hotkey, tema, folder, fitur', keywords: ['pengaturan kilat', 'kilat', 'preferensi', 'preferences', 'setelan', 'settings kilat', 'opsi'], confirm: false,
+    action: { type: 'kilat', op: 'settings' } },
+  { id: 'kilat-reindex', title: 'Indeks ulang file', subtitle: 'Kilat memindai ulang folder yang diindeks', keywords: ['indeks ulang', 'reindex', 'index', 'pindai', 'scan', 'refresh'], confirm: false,
+    action: { type: 'kilat', op: 'reindex' } },
   { id: 'taskmgr', title: 'Task Manager', subtitle: 'Pengelola tugas', keywords: ['task manager', 'taskmgr', 'proses', 'processes'], confirm: false,
     action: { type: 'system', command: 'taskmgr' }, exec: { file: 'taskmgr.exe', args: [] } },
 ];
