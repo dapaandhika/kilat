@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:;" />
+  <title>Kilat</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main id="card" role="application" aria-label="Kilat">
+    <div id="bar">
+      <svg id="mag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+      <input id="q" type="text" autocomplete="off" spellcheck="false" autofocus
+             placeholder="Cari aplikasi, file, hitung, atau ketik perintah…" aria-label="Kotak pencarian" aria-controls="list" />
+      <div id="chips" role="tablist" aria-label="Filter"></div>
+    </div>
+    <ul id="list" role="listbox" aria-label="Hasil"></ul>
+    <div id="foot" hidden>
+      <span><kbd>↑</kbd><kbd>↓</kbd> pilih</span>
+      <span><kbd>Enter</kbd> buka</span>
+      <span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> lokasi</span>
+      <span><kbd>Alt</kbd>+<kbd>1–9</kbd> cepat</span>
+      <span><kbd>Tab</kbd> filter</span>
+      <span><kbd>Esc</kbd> tutup</span>
+      <span id="status"></span>
+    </div>
+  </main>
+  <script src="renderer.js"></script>
+</body>
+</html>

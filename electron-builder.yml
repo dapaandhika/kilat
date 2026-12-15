@@ -1,0 +1,31 @@
+appId: app.kilat
+productName: Kilat
+copyright: Kilat
+directories:
+  output: release
+files:
+  - dist/**/*
+  - "!dist/**/*.map"
+  - assets/**/*
+  - package.json
+asarUnpack:
+  - dist/main/indexer-worker.js
+win:
+  icon: assets/icon.png
+  target:
+    - nsis
+    - portable
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: false
+  createStartMenuShortcut: true
+  runAfterFinish: true
+  artifactName: ${productName}-Setup-${version}.exe
+portable:
+  artifactName: ${productName}-${version}-portable.exe
+linux:
+  # Hanya dipakai untuk menguji hasil paket di Linux (CI/container); target utama adalah Windows.
+  target: dir
+  icon: assets/icon.png

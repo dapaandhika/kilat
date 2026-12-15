@@ -1,0 +1,27 @@
+{
+  "name": "kilat",
+  "productName": "Kilat",
+  "version": "0.1.0",
+  "description": "Pencari & peluncur keyboard-only ala Spotlight untuk Windows",
+  "main": "dist/main/main.js",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node esbuild.mjs",
+    "start": "npm run build && electron .",
+    "test": "vitest run",
+    "test:ui": "npm run build && node tests/ui/run-ui.cjs",
+    "test:e2e": "npm run build && node tests/e2e/run-electron.cjs",
+    "dist": "npm run build && electron-builder --win",
+    "dist:from-linux": "npm run build && electron-builder --win -c.win.signAndEditExecutable=false"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  },
+  "author": "Kilat"
+}
