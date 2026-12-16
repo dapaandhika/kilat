@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_SHORTCUTS, isValidShortcut, type WebShortcut } from './providers/web';
 import type { Filter } from './types';
+import { DEFAULT_MOTION, normalizeMotion, type MotionPrefs } from './motion';
 
 export interface RootConfig { path: string; depth: number }
 
@@ -18,9 +19,11 @@ export const STYLE_LABELS: Record<Style, string> = {
 export type Category5 = Exclude<Filter, 'all'>;
 export const DEFAULT_ORDER: Category5[] = ['app', 'file', 'window', 'clip', 'command'];
 
-/** Liquid Glass: kekenyalan animasi dan transparansi kaca, 0–100. */
-export interface GlassTuning { liquid: number; transparency: number }
-export const DEFAULT_GLASS: GlassTuning = { liquid: 70, transparency: 60 };
+/** Liquid Glass: transparansi kaca, 0–100. (Kekenyalan pindah ke `motion.liquid` sejak 0.3.1.) */
+export interface GlassTuning { transparency: number }
+export const DEFAULT_GLASS: GlassTuning = { transparency: 60 };
+/** Kekenyalan bawaan 0.3.0; config lama dengan nilai ini dipindah ke bawaan baru (0 = seperti video). */
+const OLD_DEFAULT_LIQUID = 70;
 
 /** Urutan kategori valid bila berisi kelima kategori tepat sekali; selain itu kembali ke bawaan. */
 export function validOrder(x: unknown): Category5[] | null {
@@ -59,6 +62,8 @@ export interface Config {
   style: Style;
   categoryOrder: Category5[];
   glass: GlassTuning;
+  /** Pengaturan → Animasi. */
+  motion: MotionPrefs;
   features: Features;
   webShortcuts: WebShortcut[];
 }
@@ -98,6 +103,7 @@ export function defaultConfig(home: string): Config {
     style: 'klasik',
     categoryOrder: DEFAULT_ORDER.slice(),
     glass: { ...DEFAULT_GLASS },
+    motion: { ...DEFAULT_MOTION },
     features: { ...DEFAULT_FEATURES },
     webShortcuts: DEFAULT_SHORTCUTS.map(s => ({ ...s })),
   };
@@ -111,7 +117,7 @@ export function mergeConfig(base: Config, user: unknown): Config {
   const u = user as Record<string, unknown>;
   const out: Config = {
     ...base, features: { ...base.features }, webShortcuts: base.webShortcuts.map(s => ({ ...s })),
-    categoryOrder: base.categoryOrder.slice(), glass: { ...base.glass },
+    categoryOrder: base.categoryOrder.slice(), glass: { ...base.glass }, motion: { ...base.motion },
   };
   if (isStr(u.hotkey) && u.hotkey.length <= 60) out.hotkey = u.hotkey;
   if (typeof u.fallbackHotkey === 'string' && u.fallbackHotkey.length <= 60) out.fallbackHotkey = u.fallbackHotkey; // '' = tanpa cadangan
@@ -140,12 +146,14 @@ export function mergeConfig(base: Config, user: unknown): Config {
   if (STYLES.includes(u.style as Style)) out.style = u.style as Style;
   const order = validOrder(u.categoryOrder);
   if (order) out.categoryOrder = order;
-  if (u.glass && typeof u.glass === 'object') {
-    const g = u.glass as Record<string, unknown>;
-    for (const k of ['liquid', 'transparency'] as const) {
-      const n = Number(g[k]);
-      if (typeof g[k] === 'number' && Number.isFinite(n)) out.glass[k] = Math.round(Math.max(0, Math.min(100, n)));
-    }
+  const g = u.glass && typeof u.glass === 'object' ? (u.glass as Record<string, unknown>) : {};
+  if (typeof g.transparency === 'number' && Number.isFinite(g.transparency)) {
+    out.glass.transparency = Math.round(Math.max(0, Math.min(100, g.transparency)));
+  }
+  if (u.motion && typeof u.motion === 'object') out.motion = normalizeMotion(u.motion, base.motion);
+  else if (typeof g.liquid === 'number' && Number.isFinite(g.liquid) && Math.round(g.liquid) !== OLD_DEFAULT_LIQUID) {
+    // Config 0.3.0: kekenyalan yang sengaja diubah pengguna ikut pindah; nilai bawaan lama (70) jadi 0.
+    out.motion = normalizeMotion({ liquid: g.liquid }, base.motion);
   }
   if (u.features && typeof u.features === 'object') {
     const f = u.features as Record<string, unknown>;

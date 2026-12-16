@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { Filter, ItemView } from '../main/types';
 import type { Category5, GlassTuning, Style } from '../main/config';
+import type { MotionPrefs } from '../main/motion';
 
 export type ActivateMode = 'open' | 'reveal' | 'copy' | 'delete';
 export type { Category5, GlassTuning, Style };
@@ -11,6 +12,8 @@ export interface ShowOpts {
   style: Style;
   order: Category5[];
   glass: GlassTuning;
+  /** Pengaturan → Animasi. */
+  motion: MotionPrefs;
   /** Gaya Liquid Glass: potongan layar di belakang jendela (JPEG data URL), diambil sebelum jendela tampil. */
   snapshot: string | null;
 }

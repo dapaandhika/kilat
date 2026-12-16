@@ -73,7 +73,7 @@ const SCEN = {
       page.on('pageerror', e => errs.push('pageerror: ' + e.message));
       page.on('console', m => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
       await page.goto(URL);
-      await page.evaluate(([s, L]) => window.__show({ style: s, glass: { liquid: L, transparency: 60 } }), [st, liquid]);
+      await page.evaluate(([s, L]) => window.__show({ style: s, glass: { transparency: 60 }, motion: { liquid: L } }), [st, liquid]);
       await page.waitForTimeout(500);
       await page.keyboard.type('do'); await page.waitForTimeout(300);
       await page.evaluate(SAMPLER);

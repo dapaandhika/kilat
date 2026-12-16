@@ -1,6 +1,7 @@
 import type { Filter, ItemView, Category } from '../main/types';
 import type { ActivateMode, Category5, GlassTuning, KilatApi, ShowOpts, Style } from '../preload/preload';
-import { Spring, easeIn, easeOut, settleAll, type SpringOpts } from './spring';
+import { Spring, easeIn, easeOut, settleAll, setTimeScale, type Ease, type SpringOpts } from './spring';
+import { DEFAULT_MOTION, normalizeMotion, type MotionPrefs } from '../main/motion';
 import { TabChord, type ChordAction } from './chord';
 
 declare global { interface Window { kilat: KilatApi } }
@@ -68,7 +69,13 @@ let filter: Filter = 'all';
 const DEFAULT_CATS: Cat[] = ['app', 'file', 'window', 'clip', 'command'];
 let order: Cat[] = DEFAULT_CATS.slice();
 let style: Style = 'klasik';
-let glass: GlassTuning = { liquid: 70, transparency: 60 };
+let glass: GlassTuning = { transparency: 60 };
+/** Pengaturan → Animasi (kecepatan, kekenyalan, gaya muncul/morph/tutup, dst.). */
+let motion: MotionPrefs = { ...DEFAULT_MOTION };
+/** Kekenyalan 0…1: 0 = halus tanpa pantulan seperti video referensi. */
+const LQ = () => motion.liquid / 100;
+/** Durasi WAAPI & timer ikut Kecepatan (spring & tween sudah lewat setTimeScale). */
+const ms = (x: number) => (x * 100) / motion.speed;
 let hasSnap = false;
 let results: ItemView[] = [];
 let selected = 0;
@@ -78,6 +85,27 @@ let timer: number | undefined;
 let animations = true;
 let mouseOver: boolean | null = null;
 
+// ------------------------------------------------------------ Liquid Glass: urutan gerak (tempo "Cepat")
+
+/** Tombol kategori muncul satu per satu setelah kapsul: jeda awal, jarak antar tombol, lama letupan (ms). */
+const CAT_DELAY = 60;
+const CAT_STAGGER = 38;
+const CAT_POP = 170;
+/** Setelah ikon mendarat di chip: kapsul mulai memanjang, lalu panel hasil turun (ms). */
+const LAND_TO_GROW = 30;
+const PANEL_AFTER = 140;
+/** Baris hasil masuk satu per satu saat panel terbuka (ms). */
+const ROW_STAGGER_OPEN = 26;
+
+/** Sedang menjalankan bagian yang animasinya dimatikan di Pengaturan → Animasi (pilihan "Tanpa"). */
+let quiet = false;
+/** Jalankan `f` tanpa animasi bila `off` (hanya bagian itu; animasi lain tetap berjalan). */
+function maybeQuiet(off: boolean, f: () => void): void {
+  if (!off || quiet) { f(); return; }
+  quiet = true;
+  try { f(); } finally { quiet = false; }
+}
+
 /** Jendela sedang tampil (antara "show" dan "hidden"); selagi tersembunyi tidak ada yang dianimasikan. */
 let visible = false;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -86,7 +114,7 @@ const darkMode = window.matchMedia('(prefers-color-scheme: dark)');
  * Satu-satunya sumber kebenaran: animasi hanya berjalan bila jendela tampil, pengaturan mengizinkan,
  * dan Windows tidak meminta gerak dikurangi ("Animation effects").
  */
-const animating = () => visible && animations && !reducedMotion.matches;
+const animating = () => !quiet && visible && animations && !reducedMotion.matches;
 
 // ------------------------------------------------------------ parameter animasi (mudah disetel ulang)
 
@@ -100,6 +128,14 @@ const CARD_FADE_IN_MS = 120;
 const CARD_CLOSE_MS = 100;
 const CARD_CLOSE_SCALE = 0.985;
 const CLOSE_FALLBACK_MS = 140;
+/** Liquid Glass: muncul "mengembun" (blur → tajam), menutup mengecil ke pusat sambil buram. */
+const GLASS_FADE_IN_MS = 130;
+const GLASS_CLOSE_MS = 160;
+const GLASS_CLOSE_SCALE = 0.94;
+const GLASS_CLOSE_FALLBACK_MS = 190;
+/** Label chip memudar masuk setelah teks mulai bergeser. */
+const LABEL_DELAY_MS = 70;
+const LABEL_IN_MS = 160;
 /** Sorotan yang tertinggal lebih dari satu baris (panah ditahan, PageUp/Down) dikejar dengan spring cepat. */
 const HL_FAST: SpringOpts = { frequency: 14, damping: 0.9, precision: 0.1 };
 /** Efek melar sorotan: scaleY = 1 + min(|v|·k, maks), v dalam px/detik. */
@@ -130,8 +166,8 @@ const PRESETS: Record<Exclude<Style, 'glass'>, Preset> = {
   sketsa: { morph: sp(3.3, 0.66, 0.2), h: sp(4.2, 0.8, 0.25), hl: sp(6, 0.7, 0.1), pop: sp(4.5, 0.6, 0.002), squish: 0, rowPop: 0, wobble: 9 },
 };
 /**
- * Liquid Glass: L = 0 (rapi, tanpa pantulan) … 1 (seperti air). Default 0,7 = animasi "Jelly":
- * kapsul memantul tiap ketikan, morph kenyal, baris meletup, tombol bergoyang.
+ * Liquid Glass: L = 0 (halus tanpa pantulan, seperti video referensi; bawaan) … 1 (seperti air:
+ * morph kenyal, baris meletup, tombol bergoyang).
  */
 export function glassPreset(L: number): Preset {
   const lerp = (a: number, b: number) => a + (b - a) * L;
@@ -141,7 +177,7 @@ export function glassPreset(L: number): Preset {
     squish: L * 16, rowPop: L * 0.45, wobble: L * 10,
   };
 }
-const P = (): Preset => (style === 'glass' ? glassPreset(glass.liquid / 100) : PRESETS[style]);
+const P = (): Preset => (style === 'glass' ? glassPreset(LQ()) : PRESETS[style]);
 const precise = (o: SpringOpts, precision: number): SpringOpts => ({ ...o, precision });
 /** Tombol yang lebih jauh bergerak sedikit lebih lambat (efek beruntun). */
 const staggered = (o: SpringOpts, i: number): SpringOpts => ({ ...o, frequency: o.frequency * (1.15 - i * 0.07) });
@@ -161,13 +197,17 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const cardY = new Spring(0, CARD_OPEN, applyCard);
 const cardS = new Spring(1, CARD_SCALE, applyCard);
 const cardO = new Spring(1, TWEEN_ONLY, applyCard);
+/** Liquid Glass "mengembun": kartu buram selagi muncul/menghilang (sesuai pilihan muncul/tutup). */
+let cardBlur = false;
 
 function applyCard(): void {
   const moving = cardY.moving || cardS.moving || cardO.moving;
   // Saat diam & terbuka, gaya inline dikosongkan: tampilan statis persis seperti tanpa animasi.
   card.style.transform = cardY.value === 0 && cardS.value === 1 ? '' : `translateY(${cardY.value}px) scale(${cardS.value})`;
   card.style.opacity = cardO.value === 1 ? '' : String(cardO.value);
-  card.style.willChange = moving ? 'transform, opacity' : '';
+  // Liquid Glass "mengembun": tajam saat terlihat penuh, buram selagi muncul/menghilang.
+  card.style.filter = cardBlur && cardO.value < 1 ? `blur(${((1 - cardO.value) * 8).toFixed(2)}px)` : '';
+  card.style.willChange = moving ? 'transform, opacity' + (style === 'glass' ? ', filter' : '') : '';
 }
 
 // ------------------------------------------------------------ kapsul
@@ -190,12 +230,35 @@ function applyBar(): void {
     const hx = Math.max(-25, Math.min(25, s * 2.5 + barW.velocity * 0.012));
     bar.style.setProperty('--hx', `${hx.toFixed(2)}%`);
     bar.style.setProperty('--hy', `${(-s * 1.5).toFixed(2)}%`);
+    if (hasSnap) placeGlass(bar, bar.querySelector('.gbg') as HTMLElement, 0, w, 56);
+    sweepCats(w);
+  }
+}
+
+/**
+ * Liquid Glass: tombol kategori disapu oleh tepi kanan kapsul yang memanjang (memudar satu per satu),
+ * dan muncul lagi saat kapsul memendek kembali ke "Semua".
+ */
+function sweepCats(w: number): void {
+  if (!cats.size) return;
+  const p = P();
+  for (const r of cats.values()) {
+    const left = catLeft(r.i);
+    if (filter !== 'all') {
+      if (w > left + 6 && r.o.target > 0) { go(r.o, 0, FADE_FAST); go(r.s, 0.7, precise(p.morph, 0.002)); }
+    } else if (r.c !== returning && w < left - 4 && r.o.target < 1) {
+      go(r.o, 1, FADE);
+      r.s.snap(Math.min(r.s.value, 0.7));
+      go(r.s, 1, precise(p.pop, 0.002));
+    }
   }
 }
 
 /** Ruang chip di kiri kapsul: input bergeser mulus dan tidak pernah tertimpa label. */
 const slotW = new Spring(52, PRESETS.klasik.morph, () => { slotEl.style.width = `${Math.max(0, slotW.value)}px`; });
 const qO = new Spring(1, FADE, () => { input.style.opacity = qO.value >= 1 ? '' : String(clamp01(qO.value)); });
+/** Label chip ("Aplikasi") memudar masuk setelah ikon mendarat (Liquid Glass). */
+const lblO = new Spring(1, FADE, () => { chipLbl.style.opacity = lblO.value >= 1 ? '' : String(clamp01(lblO.value)); });
 const magO = new Spring(1, FADE, () => {
   const m = clamp01(magO.value);
   for (const el of [mag, promptEl] as Array<HTMLElement | SVGElement>) {
@@ -216,7 +279,7 @@ function slotFor(c: Cat): number { return 7 + 40 + 8 + measure(labelFor(c), chip
 
 // ------------------------------------------------------------ tombol kategori
 
-interface CatRec { c: Cat; i: number; el: HTMLButtonElement; gbg: HTMLDivElement; s: Spring; o: Spring; x: Spring }
+interface CatRec { c: Cat; i: number; el: HTMLButtonElement; gbg: HTMLDivElement; s: Spring; o: Spring; x: Spring; h: Spring }
 const cats = new Map<Cat, CatRec>();
 
 function catLeft(i: number): number { return BAR_ALL + BARGAP + i * (BTN + GAP); }
@@ -224,18 +287,19 @@ function catColor(c: Cat): string { return style === 'sketsa' ? CATS[c].sketch :
 
 function applyCat(r: CatRec): void {
   r.el.style.left = `${catLeft(r.i)}px`;
-  const x = r.x.value, s = r.s.value;
+  const x = r.x.value, s = r.s.value * r.h.value;
   r.el.style.transform = x === 0 && s === 1 ? '' : `translateX(${x}px) scale(${s})`;
   const o = clamp01(r.o.value);
   r.el.style.opacity = o >= 1 ? '' : String(o);
   r.el.style.visibility = o < 0.01 ? 'hidden' : '';
   r.el.style.pointerEvents = o > 0.5 ? '' : 'none';
-  r.el.style.willChange = r.x.moving || r.s.moving || r.o.moving ? 'transform, opacity' : '';
-  if (hasSnap) placeGlass(r.el, r.gbg, x);
+  r.el.style.willChange = r.x.moving || r.s.moving || r.o.moving || r.h.moving ? 'transform, opacity' : '';
+  if (hasSnap) placeGlass(r.el, r.gbg, x, BTN, BTN);
 }
 
 function buildCats(): void {
-  for (const r of cats.values()) { r.s.stop(); r.o.stop(); r.x.stop(); r.el.remove(); }
+  hideTip(true);
+  for (const r of cats.values()) { r.s.stop(); r.o.stop(); r.x.stop(); r.h.stop(); r.el.remove(); }
   cats.clear();
   order.forEach((c, i) => {
     const el = document.createElement('button');
@@ -243,16 +307,18 @@ function buildCats(): void {
     el.tabIndex = -1;
     el.className = `cat surf ${i % 2 ? 'even' : 'odd'}`;
     el.dataset.cat = c;
-    el.title = `${CATS[c].label} (Tab+${i + 1})`;
-    el.setAttribute('aria-label', el.title);
+    el.setAttribute('aria-label', `${CATS[c].label} (Tab+${i + 1})`);
     el.innerHTML = `<div class="gbg"></div>${ICON[c]}<span class="dg">${i + 1}</span>`;
-    el.addEventListener('mousedown', e => { e.preventDefault(); setFilter(filter === c ? 'all' : c); });
     top.insertBefore(el, ghost);
-    const rec: CatRec = { c, i, el, gbg: el.querySelector('.gbg') as HTMLDivElement, s: null!, o: null!, x: null! };
+    const rec: CatRec = { c, i, el, gbg: el.querySelector('.gbg') as HTMLDivElement, s: null!, o: null!, x: null!, h: null! };
+    el.addEventListener('mousedown', e => { e.preventDefault(); hideTip(true); setFilter(filter === c ? 'all' : c); });
+    el.addEventListener('mouseenter', () => hoverCat(rec, true));
+    el.addEventListener('mouseleave', () => hoverCat(rec, false));
     const apply = () => applyCat(rec);
     rec.s = new Spring(1, precise(P().morph, 0.002), apply);
     rec.o = new Spring(1, FADE, apply);
     rec.x = new Spring(0, P().morph, apply);
+    rec.h = new Spring(1, HOVER, apply);
     cats.set(c, rec);
     apply();
   });
@@ -261,8 +327,87 @@ function buildCats(): void {
 
 function paintCats(): void {
   for (const r of cats.values()) {
+    // Liquid Glass memakai keterangan sendiri (#tip); gaya lain memakai tooltip bawaan.
+    r.el.title = style === 'glass' ? '' : `${CATS[r.c].label} (Tab+${r.i + 1})`;
+    if (style !== 'glass') { r.el.classList.remove('hov'); r.h.snap(1); }
     r.el.style.setProperty('--cc', catColor(r.c));
     r.el.style.background = style === 'sketsa' ? catColor(r.c) : '';
+  }
+}
+
+// ------------------------------------------------------------ Liquid Glass: hover, keterangan, muncul bertahap
+
+/** Hover: tombol membesar sedikit (kenyal sesuai "Kekenyalan") dan kacanya memutih. */
+const HOVER: SpringOpts = { frequency: 6, damping: 0.62, precision: 0.001 };
+const HOVER_SCALE = 1.08;
+const TIP_IN_MS = 160;
+const TIP_OUT_MS = 100;
+const tip = document.createElement('div');
+tip.id = 'tip';
+tip.setAttribute('role', 'tooltip');
+top.appendChild(tip);
+let tipTimer: number | undefined;
+let tipFor: CatRec | null = null;
+
+function hoverCat(r: CatRec, on: boolean): void {
+  if (style !== 'glass') return;
+  r.el.classList.toggle('hov', on && filter === 'all');
+  go(r.h, on && filter === 'all' ? HOVER_SCALE : 1, { ...HOVER, damping: 0.95 - 0.5 * LQ() });
+  window.clearTimeout(tipTimer);
+  // Jeda keterangan adalah pilihan pengguna dalam ms, tidak ikut Kecepatan.
+  if (on && filter === 'all' && motion.tip) tipTimer = window.setTimeout(() => showTip(r), motion.tipDelay);
+  else hideTip();
+}
+
+/** Keterangan di bawah tombol: nama kategori + pintasannya, muncul setelah kursor diam. */
+function showTip(r: CatRec): void {
+  if (!visible || filter !== 'all' || r.o.value < 0.5) return;
+  tipFor = r;
+  const name = document.createElement('span');
+  name.className = 'lb';
+  name.textContent = CATS[r.c].label;
+  const plus = document.createElement('span');
+  plus.className = 'pl';
+  plus.textContent = '+';
+  tip.replaceChildren(name, ...kbd('Tab'), plus, ...kbd(String(r.i + 1)));
+  tip.style.display = 'flex';
+  const w = tip.offsetWidth;
+  const cx = catLeft(r.i) + BTN / 2;
+  // Tetap di dalam margin transparan jendela (PAD_X 40 px) supaya tidak terpotong.
+  tip.style.left = `${Math.round(Math.max(-30, Math.min(W + 30 - w, cx - w / 2)))}px`;
+  for (const a of tip.getAnimations()) a.cancel();
+  if (animating()) {
+    tip.animate([{ opacity: 0, transform: 'translateY(4px) scale(.96)' }, { opacity: 1, transform: 'none' }],
+      { duration: ms(TIP_IN_MS), easing: 'cubic-bezier(.2,.8,.2,1)' });
+  }
+}
+
+function hideTip(now = false): void {
+  window.clearTimeout(tipTimer);
+  if (!tipFor) return;
+  tipFor = null;
+  for (const a of tip.getAnimations()) a.cancel();
+  if (now || !animating()) { tip.style.display = 'none'; return; }
+  tip.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms(TIP_OUT_MS), easing: 'ease-in' }).onfinish = () => {
+    if (!tipFor) tip.style.display = 'none';
+  };
+}
+
+const easeOutBack = (c: number): Ease => t => 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2;
+
+/**
+ * Saat dibuka: kapsul dulu, lalu tombol kategori muncul satu per satu di tempatnya.
+ * Kekenyalan 0 = membesar halus tanpa melewati ukurannya (easeOutBack(0) = ease-out).
+ */
+function popCatsIn(): void {
+  if (!motion.catStagger) return;
+  const L = LQ();
+  for (const r of cats.values()) {
+    const delay = CAT_DELAY + r.i * CAT_STAGGER;
+    r.o.snap(0);
+    r.s.snap(0.4 + 0.2 * (1 - L));
+    r.o.tween(1, CAT_POP * 0.6, easeOut, { delay });
+    r.s.tween(1, CAT_POP, easeOutBack(2.2 * L), { delay });
   }
 }
 
@@ -287,13 +432,13 @@ function onGhostRest(): void {
 }
 
 /** Terbangkan hantu sehingga kotak visualnya (pusat-skala) tepat di (x, y) berukuran w. */
-function flyGhost(x: number, y: number, w: number, o: SpringOpts, done: () => void): void {
+function flyGhost(x: number, y: number, w: number, o: SpringOpts, done: () => void, scalePrecision = 0.002): void {
   const off = (BTN - w) / 2;
   landing = done;
   for (const s of [gx, gy, gs]) s.onRest = null;
   gx.to(x - off, o);
   gy.to(y - off, o);
-  gs.to(w / BTN, precise(o, 0.002));
+  gs.to(w / BTN, precise(o, scalePrecision));
   // onRest dipasang setelah ketiganya dimulai: spring yang sudah di target tidak mendaratkan terlalu dini.
   for (const s of [gx, gy, gs]) s.onRest = onGhostRest;
   onGhostRest();
@@ -312,6 +457,7 @@ function placeGhost(c: Cat, x: number, y: number, w: number): void {
 
 function hideGhost(): void {
   ghost.style.display = 'none';
+  ghost.classList.remove('glassy', 'back');
   landing = null;
   qO.onRest = null;
   for (const s of [gx, gy, gs]) { s.onRest = null; s.snap(s.target); }
@@ -357,7 +503,6 @@ function landChip(): void {
   chipS.snap(1);
   if (animating()) chipS.to(1, p.pop).kick(-1.4);
   go(qO, 1, FADE);
-  if (style === 'glass' && p.squish && animating()) squish.kick(p.squish * 0.5);
 }
 
 // ------------------------------------------------------------ morph kategori
@@ -373,6 +518,11 @@ function collapseCats(p: Preset): void {
 /** Ganti kategori. Tanpa animasi, semuanya langsung ke keadaan akhir. */
 function setFilter(next: Filter): void {
   if (next === filter) { input.focus(); return; }
+  hideTip(true);
+  maybeQuiet(motion.morph === 'tanpa', () => (style === 'glass' ? setFilterGlass(next) : setFilterStyled(next)));
+}
+
+function setFilterStyled(next: Filter): void {
   const prev = filter;
   filter = next;
   const p = P();
@@ -438,7 +588,6 @@ function setFilter(next: Filter): void {
       chipO.snap(1);
       if (anim) { chipS.snap(0.4); chipS.to(1, p.pop); } else chipS.snap(1);
       qO.snap(1);
-      if (style === 'glass' && p.squish && anim) squish.kick(p.squish * 0.7);
     }
     if (style === 'aurora') burstAt(chipIco);
   }
@@ -448,16 +597,227 @@ function setFilter(next: Filter): void {
   queueSearch(true);
 }
 
+// ------------------------------------------------------------ morph Liquid Glass (urutan seperti video referensi)
+
+/** Timer urutan morph; dibatalkan bila kategori berganti lagi atau jendela ditutup. */
+let morphTimers: number[] = [];
+function later(t: number, f: () => void): void {
+  if (t <= 0 || !animating()) { f(); return; }
+  morphTimers.push(window.setTimeout(f, ms(t)));
+}
+function clearMorph(): void {
+  for (const t of morphTimers) window.clearTimeout(t);
+  morphTimers = [];
+}
+/** Kategori yang ikonnya sedang terbang kembali ke tombolnya (jangan dimunculkan oleh sapuan). */
+let returning: Cat | null = null;
+/** Panel hasil ditahan sampai kapsul selesai memanjang, lalu turun dan barisnya masuk satu per satu. */
+let panelHeld = false;
+/** Teks ketikan disembunyikan sementara selama ikon meluncur masuk (dikembalikan di landGlass). */
+let textHidden = false;
+
+function releasePanel(): void {
+  if (!panelHeld) return;
+  panelHeld = false;
+  if (!results.length) return;
+  layout();
+  enterRowsGlass([...rows.values()].sort((a, b) => a.index - b.index), true);
+}
+
+/** Placeholder berganti dengan pudar singkat (tidak terlihat bila ada teks). */
+function swapPlaceholder(text: string): void {
+  if (input.placeholder === text) return;
+  if (!animating() || input.value) { input.placeholder = text; return; }
+  once(qO, () => { input.placeholder = text; go(qO, 1, FADE); });
+  qO.to(0, FADE_QUICK);
+}
+
+/**
+ * Masuk kategori: tombol berubah menjadi bulatan berwarna dan meluncur di dalam kapsul ke kiri →
+ * label memudar masuk & teks bergeser → kapsul memanjang sambil menyapu tombol lain → placeholder berganti →
+ * panel turun dan baris masuk satu per satu. Kembali ke "Semua" memutar urutan itu.
+ */
+/**
+ * Ikon yang meluncur di dalam kapsul hampir tidak memantul (tidak boleh keluar dari tepi kapsul) dan
+ * mendarat cepat; kekenyalan "Liquid" tampil di letupan chip & kapsul setelah mendarat.
+ */
+const FLIGHT_SCALE_PRECISION = 0.012;
+const flight = (p: Preset): SpringOpts => sp(p.morph.frequency * 1.2, Math.max(0.86, p.morph.damping), 0.3);
+
+/**
+ * Morph "Pudar cepat": tanpa ikon terbang. Chip & label memudar masuk, tombol lain memudar keluar,
+ * kapsul memanjang; kembali ke "Semua" memutar kebalikannya.
+ */
+function setFilterGlassFade(prev: Filter, next: Filter): void {
+  const p = P();
+  hideGhost();
+  returning = null;
+  if (next === 'all') {
+    go(barW, BAR_ALL, p.morph);
+    go(slotW, slotAll(), p.morph);
+    go(chipO, 0, FADE_FAST);
+    go(lblO, 0, FADE_FAST);
+    go(magO, 1, FADE);
+    swapPlaceholder('Cari dengan Kilat');
+    for (const r of cats.values()) { r.x.snap(0); r.s.snap(1); r.h.snap(1); go(r.o, 1, FADE); }
+    return;
+  }
+  const c = next as Cat;
+  if (prev === 'all') { chipO.snap(0); lblO.snap(0); }
+  chipS.snap(1);
+  go(chipO, 1, FADE);
+  go(lblO, 1, FADE);
+  go(magO, 0, FADE_FAST);
+  go(slotW, slotFor(c), p.morph);
+  go(barW, W, p.morph);
+  for (const r of cats.values()) go(r.o, 0, FADE_FAST);
+  swapPlaceholder(CATS[c].ph);
+  if (prev === 'all') { panelHeld = true; later(PANEL_AFTER, releasePanel); }
+}
+
+function setFilterGlass(next: Filter): void {
+  const prev = filter;
+  filter = next;
+  const p = P(), anim = animating();
+  clearMorph();
+  panelHeld = false;
+  slotW.onRest = null;
+  // Teks yang disembunyikan untuk penerbangan masuk: tetap tersembunyi selama ikon masih meluncur
+  // (cabang "Masih meluncur" di bawah); jalur lain mengembalikannya sendiri.
+  const wasHidden = textHidden;
+  textHidden = false;
+  if (anim && motion.morph === 'pudar') {
+    if (wasHidden) go(qO, 1, FADE);
+    setFilterGlassFade(prev, next);
+    selected = 0;
+    armed = null;
+    input.focus();
+    queueSearch(true);
+    return;
+  }
+  if (next === 'all') {
+    const r = prev === 'all' ? undefined : cats.get(prev);
+    returning = r && anim ? r.c : null;
+    go(barW, BAR_ALL, p.morph);
+    go(slotW, slotAll(), p.morph);
+    go(lblO, 0, FADE_FAST);
+    if (r && anim) {
+      const c = chipTarget();
+      placeGhost(r.c, c.x, c.y, c.w);
+      landing = null;
+      chipO.snap(0); magO.snap(0);
+      r.o.snap(0); r.x.snap(0); r.s.snap(1); r.h.snap(1);
+      ghost.classList.add('glassy', 'back'); // kembali menjadi kaca selama terbang
+      const fly = () => flyGhost(catLeft(r.i), 3, BTN, flight(p), () => {
+        ghost.style.display = 'none';
+        ghost.classList.remove('glassy', 'back');
+        returning = null;
+        r.o.snap(1);
+        go(magO, 1, FADE);
+        input.placeholder = 'Cari dengan Kilat';
+        go(qO, 1, FADE);
+      }, FLIGHT_SCALE_PRECISION);
+      // Jalur kembali melintasi teks: teks pudar dulu.
+      if (qO.value < 0.05) { qO.snap(0); fly(); } else { once(qO, fly); qO.to(0, FADE_QUICK); }
+    } else {
+      hideGhost();
+      returning = null;
+      chipO.snap(0); lblO.snap(0); magO.snap(1); qO.snap(1);
+      input.placeholder = 'Cari dengan Kilat';
+      for (const rr of cats.values()) { rr.o.snap(1); rr.s.snap(1); rr.x.snap(0); }
+    }
+  } else {
+    const r = cats.get(next)!;
+    paintChip(next);
+    if (prev === 'all') {
+      go(magO, 0, FADE_FAST);
+      if (anim) {
+        chipO.snap(0); lblO.snap(0);
+        placeGhost(next, catLeft(r.i) + r.x.value, 3, BTN * r.s.value * r.h.value);
+        r.o.snap(0); r.h.snap(1); r.el.classList.remove('hov');
+        // Mulai sebagai tombol kaca, lalu "terisi" warna kategori sambil meluncur.
+        ghost.classList.remove('back');
+        ghost.classList.add('glassy');
+        void ghost.offsetWidth;
+        ghost.classList.remove('glassy');
+        panelHeld = true;
+        // Ada teks: teks memudar cepat supaya ikon yang meluncur tidak menimpanya; muncul lagi
+        // setelah teks selesai bergeser ke kanan (landGlass).
+        if (input.value && qO.value > 0.05) { qO.onRest = null; qO.to(0, FADE_QUICK); textHidden = true; }
+        const c = chipTarget();
+        flyGhost(c.x, c.y, c.w, flight(p), landGlass, FLIGHT_SCALE_PRECISION);
+      } else {
+        hideGhost();
+        chipO.snap(1); chipS.snap(1); lblO.snap(1); qO.snap(1);
+        slotW.snap(slotFor(next)); barW.snap(W);
+        input.placeholder = CATS[next].ph;
+        for (const rr of cats.values()) rr.o.snap(0);
+      }
+    } else if (ghostShown() && landing) {
+      // Masih meluncur: cukup ganti ikonnya; pendaratan tetap ke chip.
+      placeGhost(next, 0, 0, 0);
+      go(r.o, 0, FADE_FAST);
+      panelHeld = true;
+      textHidden = wasHidden;
+    } else {
+      // Antar kategori: ikon meletup berganti, label baru memudar masuk, kapsul bergetar kecil.
+      hideGhost();
+      chipO.snap(1);
+      if (wasHidden) go(qO, 1, FADE);
+      go(r.o, 0, FADE_FAST);
+      // Kekenyalan 0: ikon berganti dengan membesar halus; makin kenyal makin "meletup".
+      if (anim) { chipS.snap(0.85 - 0.45 * LQ()); chipS.to(1, p.pop); lblO.snap(0); lblO.to(1, FADE); } else { chipS.snap(1); lblO.snap(1); }
+      go(slotW, slotFor(next), p.morph);
+      if (barW.target !== W) go(barW, W, p.morph);
+      swapPlaceholder(CATS[next].ph);
+      if (p.squish && anim) squish.kick(p.squish * 0.7);
+    }
+  }
+  selected = 0;
+  armed = null;
+  input.focus();
+  queueSearch(true);
+}
+
+function landGlass(): void {
+  if (filter === 'all') return;
+  const p = P(), c = filter as Cat;
+  ghost.style.display = 'none';
+  chipO.snap(1);
+  chipS.snap(1);
+  // Letupan saat mendarat hanya bila kenyal; Kekenyalan 0 = mendarat diam seperti di video.
+  if (animating() && LQ() > 0) chipS.to(1, p.pop).kick(-2 * LQ());
+  // Teks bergeser ke kanan dulu, label menyusul memudar masuk (tidak menimpa teks).
+  go(slotW, slotFor(c), p.morph);
+  lblO.snap(0);
+  if (animating()) lblO.tween(1, LABEL_IN_MS, easeOut, { delay: LABEL_DELAY_MS }); else lblO.snap(1);
+  if (p.squish && animating()) squish.kick(p.squish * 0.5);
+  if (textHidden) {
+    textHidden = false;
+    const show = () => go(qO, 1, FADE);
+    if (!animating() || Math.abs(slotW.value - slotFor(c)) < 0.5) show(); else once(slotW, show);
+  }
+  later(LAND_TO_GROW, () => go(barW, W, p.morph));
+  swapPlaceholder(CATS[c].ph);
+  later(PANEL_AFTER, releasePanel);
+}
+
 /** Kembalikan kapsul ke "Semua" tanpa animasi (saat disembunyikan, atau setelah gaya/urutan berubah). */
 function resetCats(): void {
   filter = 'all';
   input.placeholder = 'Cari dengan Kilat';
   hideGhost();
+  hideTip(true);
+  clearMorph();
+  panelHeld = false;
+  textHidden = false;
+  slotW.onRest = null;
+  returning = null;
   barW.snap(BAR_ALL);
   squish.snap(0);
   slotW.snap(slotAll());
-  chipO.snap(0); chipS.snap(1); magO.snap(1); qO.snap(1);
-  for (const r of cats.values()) { r.x.snap(0); r.s.snap(1); r.o.snap(1); }
+  chipO.snap(0); chipS.snap(1); magO.snap(1); qO.snap(1); lblO.snap(1);
+  for (const r of cats.values()) { r.x.snap(0); r.s.snap(1); r.o.snap(1); r.h.snap(1); r.el.classList.remove('hov'); }
 }
 
 function cycleFilter(dir: 1 | -1): void {
@@ -497,40 +857,48 @@ function burstAt(el: HTMLElement, k = 1): void {
 }
 
 /** Kaca: sejajarkan potongan layar di lapisan .gbg dengan posisi permukaannya di jendela. */
-function placeGlass(el: HTMLElement, gbg: HTMLElement, dx = 0): void {
+/** Perbesaran pembiasan di tepi kaca (lapisan ::before). */
+const REFRACT = 1.08;
+function placeGlass(el: HTMLElement, gbg: HTMLElement, dx = 0, w = el.offsetWidth, h = el.offsetHeight): void {
   const o = offsetIn(el, null);
-  gbg.style.setProperty('--gx', `${o.x + dx}px`);
-  gbg.style.setProperty('--gy', `${o.y}px`);
+  const x = o.x + dx, y = o.y;
+  gbg.style.setProperty('--gx', `${x}px`);
+  gbg.style.setProperty('--gy', `${y}px`);
+  // Potongan layar diperbesar di sekitar pusat permukaan; hanya pinggirnya yang terlihat.
+  el.style.setProperty('--rx', `${(w / 2 - REFRACT * (x + w / 2)).toFixed(1)}px`);
+  el.style.setProperty('--ry', `${(h / 2 - REFRACT * (y + h / 2)).toFixed(1)}px`);
 }
 function placeAllGlass(): void {
   if (!hasSnap) return;
-  placeGlass(bar, bar.querySelector('.gbg') as HTMLElement);
-  placeGlass(res, res.querySelector('.gbg') as HTMLElement);
-  for (const r of cats.values()) placeGlass(r.el, r.gbg, r.x.value);
+  placeGlass(bar, bar.querySelector('.gbg') as HTMLElement, 0, Math.max(BAR_MIN, Math.min(W, barW.value)), 56);
+  placeGlass(res, res.querySelector('.gbg') as HTMLElement, 0, W, Math.max(0, resH.value));
+  for (const r of cats.values()) placeGlass(r.el, r.gbg, r.x.value, BTN, BTN);
 }
 
 /** Transparansi kaca: tint & blur; bayangan teks menguat saat kaca makin bening agar tetap terbaca. */
 function applyGlassVars(): void {
   const T = glass.transparency / 100;
   const dark = darkMode.matches;
-  let tint = dark ? 0.72 - 0.48 * T : 0.62 - 0.54 * T;
+  let tint = dark ? 0.82 - 0.42 * T : 0.66 - 0.5 * T;
   // Tanpa potongan layar tidak ada yang bisa diburamkan: kaca dibuat lebih pekat supaya tetap terbaca.
   if (!hasSnap) tint = Math.max(tint, dark ? 0.86 : 0.82);
   body.style.setProperty('--gt', tint.toFixed(3));
-  body.style.setProperty('--gb', `${(28 - 18 * T).toFixed(1)}px`);
+  body.style.setProperty('--gb', `${(34 - 16 * T).toFixed(1)}px`);
   body.style.setProperty('--gts', (dark ? 0.3 + 0.5 * T : 0.35 + 0.55 * T).toFixed(2));
   body.style.setProperty('--wob', `${P().wobble.toFixed(1)}deg`);
 }
 
 /** Terapkan gaya/urutan/kaca dari pengaturan; hanya bagian yang berubah yang dibangun ulang. */
-function applyAppearance(raw: Partial<{ style: Style; order: Cat[]; glass: GlassTuning }>): void {
+function applyAppearance(raw: Partial<{ style: Style; order: Cat[]; glass: GlassTuning; motion: Partial<MotionPrefs> }>): void {
   // Opsi yang hilang/rusak jatuh ke nilai bawaan, supaya jendela tetap tampil.
   const okOrder = Array.isArray(raw.order) && raw.order.length === DEFAULT_CATS.length && DEFAULT_CATS.every(c => raw.order!.includes(c));
   const next = {
     style: (raw.style && (raw.style === 'glass' || raw.style in PRESETS) ? raw.style : 'klasik') as Style,
     order: okOrder ? raw.order! : DEFAULT_CATS,
-    glass: { liquid: raw.glass?.liquid ?? 70, transparency: raw.glass?.transparency ?? 60 },
+    glass: { transparency: raw.glass?.transparency ?? 60 },
   };
+  motion = normalizeMotion(raw.motion ?? {});
+  setTimeScale(motion.speed / 100);
   const orderChanged = next.order.join() !== order.join();
   const styleChanged = next.style !== style;
   style = next.style;
@@ -546,19 +914,26 @@ function applyAppearance(raw: Partial<{ style: Style; order: Cat[]; glass: Glass
   resH.opts = req(p.h);
   hlY.opts = req(p.hl);
   scrollS.opts = req(p.hl);
-  squish.opts = req({ frequency: 4, damping: style === 'glass' ? 0.75 - 0.45 * glass.liquid / 100 : 0.32, precision: 0.01 });
+  squish.opts = req({ frequency: 4, damping: style === 'glass' ? 0.75 - 0.45 * LQ() : 0.32, precision: 0.01 });
   if (styleChanged) for (const rec of rows.values()) rec.glyph = '';
   applyGlassVars();
 }
 
 // ------------------------------------------------------------ tinggi panel hasil
 
+/** Tinggi footer + garis atasnya; daftar selalu berakhir tepat di atas footer. */
+let footH = 36;
+/** Tinggi tampilan daftar setelah panel selesai berubah (untuk gulir & sorotan). */
+let listViewH = 0;
 const resH = new Spring(0, PRESETS.klasik.h, () => {
   const h = Math.max(0, resH.value);
   res.style.height = `${h}px`;
+  // Footer menempel di tepi bawah panel; daftar terpotong tepat di atasnya, jadi tidak pernah bertumpuk.
+  scroller.style.height = `${Math.max(0, h - footH)}px`;
   res.style.opacity = String(Math.min(1, h / 24));
   res.style.pointerEvents = h > 4 ? 'auto' : 'none';
   res.style.willChange = resH.moving ? 'height' : '';
+  if (hasSnap) placeGlass(res, res.querySelector('.gbg') as HTMLElement, 0, W, h);
 });
 
 // ------------------------------------------------------------ sorotan, gulir, getaran
@@ -571,7 +946,7 @@ let shakeRec: RowRec | null = null;
 
 function applyHl(): void {
   // Melar sedikit selagi bergerak, kembali ke 1 saat berhenti.
-  const stretch = 1 + Math.min(Math.abs(hlY.velocity) * STRETCH_K, STRETCH_MAX);
+  const stretch = motion.stretch ? 1 + Math.min(Math.abs(hlY.velocity) * STRETCH_K, STRETCH_MAX) : 1;
   hl.style.transform = `translate(${shake.value}px, ${hlY.value}px)` + (stretch !== 1 ? ` scaleY(${stretch})` : '');
   hl.style.willChange = hlY.moving || shake.moving ? 'transform' : '';
 }
@@ -620,13 +995,23 @@ function maxListHeight(): number {
   return Math.max(ROW * 3, Math.min(ROW * MAX_ROWS, Math.floor(room / ROW) * ROW));
 }
 
+/** Panel mengecil sedikit setelah baris keluar mulai memudar, supaya tepinya tidak memotong teks. */
+const RES_SHRINK_DELAY_MS = 60;
+const RES_TWEEN_MS = 180;
+
 function layout(): void {
   const listH = Math.min(results.length * ROW, maxListHeight());
-  scroller.style.height = `${listH + 2 * LISTPAD}px`;
-  const target = results.length ? listH + 2 * LISTPAD + foot.offsetHeight + 2 : 0;
-  // Kapsul Liquid Glass sedikit "menggembung" saat panel muncul, seperti tetes air.
+  listViewH = results.length ? listH + 2 * LISTPAD : 0;
+  footH = foot.offsetHeight + 2;
+  let target = results.length ? listViewH + footH : 0;
+  if (panelHeld && resH.target === 0) target = 0; // Liquid Glass: panel turun setelah kapsul memanjang
+  // Kapsul Liquid Glass sedikit "menggembung" saat panel muncul (hanya bila kenyal).
   if (target && resH.target === 0 && style === 'glass' && P().squish && animating()) squish.kick(-P().squish * 0.6);
-  go(resH, target, P().h);
+  const typing = resH.target !== 0 && target !== 0 && target !== resH.target;
+  if (typing && style === 'glass' && LQ() === 0 && animating()) {
+    // Seperti video: panel berubah tinggi tanpa pantulan, mengecil setelah baris keluar memudar.
+    resH.tween(target, RES_TWEEN_MS, easeOut, { delay: target < resH.value ? RES_SHRINK_DELAY_MS : 0 });
+  } else go(resH, target, P().h);
 }
 
 /**
@@ -646,7 +1031,7 @@ function placeHighlight(slide: boolean, step = false): void {
   else hlY.snap(y);
 
   // Gulir memakai spring yang sama supaya sorotan dan daftar bergerak sebagai satu kesatuan.
-  const view = scroller.clientHeight;
+  const view = listViewH; // tinggi tujuan, bukan tinggi yang sedang beranimasi
   if (!scrollS.moving) scrollS.value = scroller.scrollTop;
   const current = scrollS.moving ? scrollS.target : scroller.scrollTop;
   let target = current;
@@ -677,6 +1062,8 @@ interface RowRec {
   title: HTMLDivElement;
   tag: HTMLDivElement;
   num: HTMLDivElement;
+  /** Kunci judul + sorotan huruf yang cocok. */
+  titleKey: string;
   /** Kunci isi subjudul yang sedang tampil, agar tidak diganti tanpa perlu. */
   subKey: string;
   glyph: string;
@@ -714,13 +1101,27 @@ function makeRow(id: string): RowRec {
   const num = document.createElement('div');
   num.className = 'num';
   li.append(ico, txt, tag, num);
-  const rec: RowRec = { id, li, ico, txt, title, tag, num, subKey: '', glyph: '', index: 0, iconRequested: false, enterO: null, enterY: null };
+  const rec: RowRec = { id, li, ico, txt, title, tag, num, titleKey: '', subKey: '', glyph: '', index: 0, iconRequested: false, enterO: null, enterY: null };
   li.addEventListener('mousedown', ev => ev.preventDefault()); // jaga fokus di input
   li.addEventListener('mousemove', () => {
     if (selected !== rec.index) { selected = rec.index; armed = null; refreshSelection(true); }
   });
   li.addEventListener('click', () => { selected = rec.index; void activate('open'); });
   return rec;
+}
+
+/** Judul dengan bagian yang cocok dengan ketikan ditebalkan (Liquid Glass; gaya lain menampilkannya biasa). */
+function setTitle(rec: RowRec, text: string): void {
+  const q = input.value.trim().toLowerCase();
+  const i = q ? text.toLowerCase().indexOf(q) : -1;
+  const key = i < 0 ? text : `${text}\u0000${i}\u0000${q.length}`;
+  if (rec.titleKey === key) return;
+  rec.titleKey = key;
+  if (i < 0) { rec.title.textContent = text; return; }
+  const b = document.createElement('b');
+  b.className = 'm';
+  b.textContent = text.slice(i, i + q.length);
+  rec.title.replaceChildren(text.slice(0, i), b, text.slice(i + q.length));
 }
 
 function setText(el: HTMLElement, text: string): void {
@@ -768,19 +1169,78 @@ function updateRow(rec: RowRec, r: ItemView, i: number): void {
       rec.ico.replaceChildren(img);
     });
   }
-  setText(rec.title, r.title);
+  setTitle(rec, r.title);
   syncSubtitle(rec, r, i);
   setText(rec.tag, TAGS[r.category]);
   setText(rec.num, i < 9 ? `Alt+${i + 1}` : '');
 }
 
-/** Baris yang hilang langsung dihapus (tanpa animasi keluar) supaya tetap terasa cepat. */
-function dropRow(rec: RowRec): void {
+/**
+ * Baris yang hilang langsung dihapus supaya tetap terasa cepat. Liquid Glass (`fade`): baris memudar
+ * di tempatnya di lapisan terpisah (#gone) sementara baris lain meluncur ke posisi barunya.
+ */
+function dropRow(rec: RowRec, fade = false, y = rec.li.offsetTop): void {
   rec.enterO?.stop();
   rec.enterY?.stop();
   for (const a of rec.li.getAnimations()) a.cancel();
   if (rec === shakeRec) stopShake();
+  if (fade && rec.li.isConnected) {
+    const li = rec.li;
+    li.classList.remove('sel');
+    li.removeAttribute('id');
+    li.setAttribute('aria-hidden', 'true');
+    li.style.position = 'absolute';
+    li.style.top = `${y}px`;
+    li.style.left = '0';
+    li.style.right = '0';
+    gone.appendChild(li);
+    li.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms(ROW_OUT_MS), easing: 'cubic-bezier(.2,.6,.4,1)', fill: 'forwards' }).onfinish = () => li.remove();
+    return;
+  }
   rec.li.remove();
+}
+
+/**
+ * Liquid Glass saat mengetik (seperti video): baris keluar memudar cepat di tempatnya → baris tetap
+ * meluncur ke posisi barunya (FLIP, tanpa pantulan pada Kekenyalan 0) → baris baru memudar masuk
+ * setelah ruangnya kosong. Tidak ada dua teks yang terlihat di tempat yang sama.
+ */
+const ROW_OUT_MS = 90;
+const ROW_MOVE_DELAY_MS = 60;
+const ROW_MOVE_MS = 200;
+const ROW_MOVE_EASE = 'cubic-bezier(.2,.8,.2,1)';
+const ROW_NEW_MS = 160;
+const ROW_NEW_Y = 4;
+/** Panel baru terbuka: baris turun & memudar masuk satu per satu. */
+const ROW_GLASS_MS = 260;
+const ROW_GLASS_Y = 8;
+const gone = document.createElement('div');
+gone.id = 'gone';
+gone.setAttribute('aria-hidden', 'true');
+scroller.appendChild(gone);
+
+function enterRowsGlass(fresh: RowRec[], opening: boolean, afterMove = false): void {
+  if (!animating()) return;
+  const L = LQ();
+  const n = Math.min(fresh.length, MAX_ROWS);
+  if (opening) {
+    const base = 110;
+    const easing = springEasing(4.2, 0.95 - 0.35 * L);
+    fresh.slice(0, n).forEach((rec, k) => {
+      rec.li.animate([{ opacity: 0, transform: `translateY(${ROW_GLASS_Y}px)` }, { opacity: 1, transform: 'none' }],
+        { duration: ms(ROW_GLASS_MS), delay: ms(base + k * ROW_STAGGER_OPEN), easing, fill: 'backwards' });
+    });
+    foot.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms(200), delay: ms(base + n * ROW_STAGGER_OPEN), easing: 'ease-out', fill: 'backwards' });
+    return;
+  }
+  // Mengetik: baris baru muncul setelah baris lain hampir sampai di tempatnya (tidak saling menimpa).
+  const delay = afterMove ? ROW_MOVE_DELAY_MS + ROW_MOVE_MS * 0.7 : ROW_MOVE_DELAY_MS;
+  const keyframes = motion.rows === 'luncur'
+    ? [{ opacity: 0, transform: `translateY(${ROW_NEW_Y}px)` }, { opacity: 1, transform: 'none' }]
+    : [{ opacity: 0 }, { opacity: 1 }];
+  fresh.slice(0, n).forEach(rec => {
+    rec.li.animate(keyframes, { duration: ms(ROW_NEW_MS), delay: ms(delay), easing: 'ease-out', fill: 'backwards' });
+  });
 }
 
 /** Easing CSS linear() dari respons spring, untuk letupan baris Liquid Glass (WAAPI, di compositor). */
@@ -798,19 +1258,20 @@ function springEasing(f: number, d: number): string {
 }
 
 /** Hanya baris yang benar-benar baru yang masuk dengan animasi (bertahap, maks. 6 baris pertama). */
-function enterRows(fresh: RowRec[]): void {
+function enterRows(fresh: RowRec[], opening: boolean, afterMove = false): void {
   if (!animating()) return;
+  if (style === 'glass') { if (!panelHeld) enterRowsGlass(fresh, opening, afterMove); return; }
   const p = P();
   fresh.slice(0, ROW_STAGGER_MAX).forEach((rec, k) => {
     const delay = k * ROW_STAGGER_MS;
     if (style === 'glass' && p.rowPop > 0.02) {
       rec.li.animate([{ opacity: 0, transform: `scale(${1 - p.rowPop})` }, { opacity: 1, transform: 'scale(1)' }],
-        { duration: 360 + 260 * (glass.liquid / 100), delay, easing: springEasing(p.pop.frequency, p.pop.damping), fill: 'backwards' });
+        { duration: ms(360 + 260 * LQ()), delay: ms(delay), easing: springEasing(p.pop.frequency, p.pop.damping), fill: 'backwards' });
     } else if (style === 'terminal') {
-      rec.li.animate([{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0 0 0)' }], { duration: 240, delay: k * 40, easing: 'steps(14)', fill: 'backwards' });
+      rec.li.animate([{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0 0 0)' }], { duration: ms(240), delay: ms(k * 40), easing: 'steps(14)', fill: 'backwards' });
     } else if (style === 'sketsa') {
       rec.li.animate([{ opacity: 0, transform: 'translateX(-8px) rotate(-2deg)' }, { opacity: 1, transform: 'none' }],
-        { duration: 220, delay, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' });
+        { duration: ms(220), delay: ms(delay), easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' });
     } else {
       const apply = () => applyRow(rec);
       rec.enterO = new Spring(0, TWEEN_ONLY, apply);
@@ -822,8 +1283,23 @@ function enterRows(fresh: RowRec[]): void {
 }
 
 function render(): void {
+  const opening = resH.target === 0;
+  // Pilihan "Tanpa" untuk gerak hasil: daftar langsung berganti (panel yang baru dibuka tetap beranimasi).
+  maybeQuiet(motion.rows === 'tanpa' && !opening, () => renderRows(opening));
+}
+
+function renderRows(opening: boolean): void {
   const next = new Map<string, RowRec>();
   const fresh: RowRec[] = [];
+  // Liquid Glass dengan panel terbuka: baris keluar memudar di tempatnya; "Meluncur" juga FLIP baris tetap.
+  const fade = style === 'glass' && animating() && !opening;
+  const flip = fade && motion.rows === 'luncur';
+  // Posisi visual (termasuk geseran yang sedang berjalan), supaya ketikan cepat tetap menyambung mulus.
+  const before = new Map<RowRec, number>();
+  if (fade) {
+    const top0 = list.getBoundingClientRect().top;
+    for (const rec of rows.values()) before.set(rec, rec.li.getBoundingClientRect().top - top0);
+  }
   results.forEach((r, i) => {
     const dup = next.has(r.id); // id ganda (seharusnya tidak terjadi) tetap mendapat elemennya sendiri
     let rec = dup ? undefined : rows.get(r.id);
@@ -832,7 +1308,7 @@ function render(): void {
     updateRow(rec, r, i);
   });
   const kept = new Set(next.values());
-  for (const rec of rows.values()) if (!kept.has(rec)) dropRow(rec);
+  for (const rec of rows.values()) if (!kept.has(rec)) dropRow(rec, fade, before.get(rec));
   rows.clear();
   for (const [k, rec] of next) rows.set(k, rec);
 
@@ -841,7 +1317,44 @@ function render(): void {
     if (list.children[i] !== rec.li) list.insertBefore(rec.li, list.children[i] ?? null);
   });
 
-  enterRows(fresh);
+  let moved = false;
+  if (fade && !flip) {
+    // "Pudar saja": baris yang pindah tempat muncul di posisi barunya setelah baris keluar hilang.
+    for (const rec of kept) {
+      const b = before.get(rec);
+      if (b === undefined || Math.abs(b - rec.li.offsetTop) < 0.5) continue;
+      for (const an of rec.li.getAnimations()) an.cancel();
+      moved = true;
+      rec.li.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms(ROW_NEW_MS), delay: ms(ROW_OUT_MS), easing: 'ease-out', fill: 'backwards' });
+    }
+  }
+  if (flip) {
+    const L = LQ();
+    const easing = L > 0 ? springEasing(4.6, 0.95 - 0.3 * L) : ROW_MOVE_EASE;
+    const dur = L > 0 ? 300 : ROW_MOVE_MS;
+    const faded: [RowRec, number][] = [];
+    for (const rec of kept) {
+      const b = before.get(rec);
+      if (b === undefined) continue;
+      // Baris yang masih dalam fade-in (ketikan cepat) tidak boleh langsung tampil penuh,
+      // karena baris lain bisa sedang meluncur melewati tempatnya.
+      const o = Number(getComputedStyle(rec.li).opacity);
+      for (const an of rec.li.getAnimations()) an.cancel();
+      if (o < 0.99) faded.push([rec, o]);
+      const dy = b - rec.li.offsetTop;
+      if (Math.abs(dy) > 0.5) {
+        moved = true;
+        rec.li.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }],
+          { duration: ms(dur), delay: ms(ROW_MOVE_DELAY_MS), easing, fill: 'backwards' });
+      }
+    }
+    // Lanjutkan fade-in dari kejernihannya sekarang, setelah geseran selesai (sama seperti baris baru).
+    for (const [rec, o] of faded) {
+      rec.li.animate([{ opacity: o }, { opacity: 1 }],
+        { duration: ms(ROW_NEW_MS), delay: ms(moved ? ROW_MOVE_DELAY_MS + dur : ROW_OUT_MS), easing: 'ease-out', fill: 'backwards' });
+    }
+  }
+  enterRows(fresh, opening, moved);
   updateSelectionClasses();
   renderKeys();
   layout();
@@ -948,8 +1461,8 @@ window.addEventListener('blur', () => chord.reset());
 
 input.addEventListener('input', () => {
   selected = 0;
-  // Liquid Glass: kapsul memantul kenyal setiap ketikan.
-  if (style === 'glass' && P().squish && animating()) squish.kick(P().squish);
+  // Liquid Glass: kapsul bergoyang setiap ketikan (Pengaturan → Animasi; bawaan mati, seperti video).
+  if (style === 'glass' && motion.squish && animating()) squish.kick(Math.max(P().squish, 16));
   queueSearch();
 });
 
@@ -986,6 +1499,8 @@ function resetState(): void {
   for (const rec of rows.values()) dropRow(rec);
   rows.clear();
   list.replaceChildren();
+  for (const a of gone.getAnimations({ subtree: true })) a.cancel();
+  gone.replaceChildren();
   for (const a of fx.getAnimations({ subtree: true })) a.finish();
   fx.replaceChildren();
   resetCats();
@@ -1024,15 +1539,27 @@ api.onShow((opts: ShowOpts) => {
     resetCats();
     placeAllGlass();
   }
-  if (!animating()) {
+  if (!animating() || motion.appear === 'tanpa') {
     settleAll();
+    cardBlur = false;
     cardY.snap(0); cardS.snap(1); cardO.snap(1);
   } else {
+    const g = style === 'glass';
+    const mode = motion.appear;
+    cardBlur = g && mode === 'embun';
     // Dibuka lagi saat sedang menutup: lanjut dari posisi sekarang. Selain itu mulai dari keadaan tertutup.
-    if (!reopening) { cardY.snap(CARD_FROM_Y); cardS.snap(CARD_FROM_SCALE); cardO.snap(0); }
-    cardY.to(0, CARD_OPEN);
-    cardS.to(1, CARD_SCALE);
-    cardO.tween(1, CARD_FADE_IN_MS, easeOut);
+    if (!reopening) {
+      cardY.snap(mode === 'pudar' ? 0 : mode === 'geser' ? -14 : CARD_FROM_Y);
+      cardS.snap(mode === 'embun' ? CARD_FROM_SCALE : 1);
+      cardO.snap(0);
+    }
+    card.style.transformOrigin = '';
+    // Liquid Glass memantul sesuai Kekenyalan (0 = tanpa pantulan); gaya lain memakai pegas bawaan.
+    const open = g ? { ...CARD_OPEN, damping: 1 - 0.3 * LQ() } : CARD_OPEN;
+    cardY.to(0, open);
+    cardS.to(1, { ...open, precision: CARD_SCALE.precision });
+    cardO.tween(1, g ? GLASS_FADE_IN_MS : CARD_FADE_IN_MS, easeOut);
+    if (!reopening && g) popCatsIn();
   }
   // Animasi tidak menunda apa pun: input fokus dan pencarian jalan seketika.
   input.focus();
@@ -1040,7 +1567,7 @@ api.onShow((opts: ShowOpts) => {
 });
 
 api.onAnimateOut(() => {
-  if (!animating()) { api.hidden(); return; }
+  if (!animating() || motion.close === 'tanpa') { api.hidden(); return; }
   closing = true;
   const token = ++closeToken;
   let done = false;
@@ -1049,17 +1576,31 @@ api.onAnimateOut(() => {
     done = true;
     api.hidden();
   };
-  cardO.tween(0, CARD_CLOSE_MS, easeIn, { done: finish });
-  cardS.tween(CARD_CLOSE_SCALE, CARD_CLOSE_MS, easeIn);
-  window.setTimeout(finish, CLOSE_FALLBACK_MS);
+  hideTip(true);
+  const g = style === 'glass';
+  const shrink = motion.close === 'kecil';
+  const dur = g ? GLASS_CLOSE_MS : CARD_CLOSE_MS;
+  cardBlur = g && shrink;
+  if (g) {
+    // Liquid Glass mengecil ke pusat isinya (kapsul + panel) sambil buram, seperti di video.
+    const bottom = resH.value > 4 ? RES_TOP + resH.value : 56;
+    card.style.transformOrigin = `50% ${Math.round(bottom / 2)}px`;
+  }
+  cardO.tween(0, dur, easeIn, { done: finish });
+  if (shrink) cardS.tween(g ? GLASS_CLOSE_SCALE : CARD_CLOSE_SCALE, dur, easeIn);
+  // Fallback ikut Kecepatan (paling lambat 50 % → 2×; fallback main harus lebih panjang lagi).
+  window.setTimeout(finish, ms(g ? GLASS_CLOSE_FALLBACK_MS : CLOSE_FALLBACK_MS));
 });
 
 api.onHidden(() => {
   visible = false;
   closing = false;
   closeToken++;
+  hideTip(true);
+  clearMorph();
   // Tidak boleh ada rAF selagi tersembunyi: semua gerakan dihentikan dan kartu disiapkan transparan.
   settleAll();
+  cardBlur = false;
   cardY.snap(0); cardS.snap(1); cardO.snap(0);
   resetState();
   setSnapshot(null);

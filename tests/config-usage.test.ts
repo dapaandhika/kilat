@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { defaultConfig, loadConfig, mergeConfig } from '../src/main/config';
+import { DEFAULT_MOTION, normalizeMotion } from '../src/main/motion';
 import { UsageStore, isValidAction } from '../src/main/usage';
 import { getSystemCommand, SYSTEM_COMMANDS } from '../src/main/providers/system';
 import { SAFE_UWP_ID } from '../src/main/providers/apps';
@@ -22,19 +23,78 @@ describe('config', () => {
   it('gaya, urutan kategori, dan kaca divalidasi', () => {
     expect(base.style).toBe('klasik');
     expect(base.categoryOrder).toEqual(['app', 'file', 'window', 'clip', 'command']);
-    expect(base.glass).toEqual({ liquid: 70, transparency: 60 });
-    const ok = mergeConfig(base, { style: 'glass', categoryOrder: ['file', 'app', 'command', 'clip', 'window'], glass: { liquid: 120, transparency: 33.4 } });
+    expect(base.glass).toEqual({ transparency: 60 });
+    const ok = mergeConfig(base, { style: 'glass', categoryOrder: ['file', 'app', 'command', 'clip', 'window'], glass: { transparency: 33.4 } });
     expect(ok.style).toBe('glass');
     expect(ok.categoryOrder).toEqual(['file', 'app', 'command', 'clip', 'window']);
-    expect(ok.glass).toEqual({ liquid: 100, transparency: 33 });
+    expect(ok.glass).toEqual({ transparency: 33 });
     for (const bad of [['app', 'app', 'file', 'clip', 'window'], ['app', 'file'], ['app', 'file', 'window', 'clip', 'all'], 'app']) {
       expect(mergeConfig(base, { categoryOrder: bad }).categoryOrder).toEqual(base.categoryOrder);
     }
     const junk = mergeConfig(base, { style: 'jelly', glass: { liquid: 'x', transparency: NaN } });
     expect(junk.style).toBe('klasik');
     expect(junk.glass).toEqual(base.glass);
+    expect(junk.motion).toEqual(base.motion);
     // salinan, bukan referensi bersama
     ok.categoryOrder.reverse(); expect(base.categoryOrder[0]).toBe('app');
+  });
+  it('animasi: bawaan, salinan, dan normalizeMotion', () => {
+    expect(base.motion).toEqual({
+      speed: 100, liquid: 0, appear: 'embun', catStagger: true, morph: 'luncur', rows: 'luncur',
+      squish: false, stretch: true, tip: true, tipDelay: 650, close: 'kecil',
+    });
+    expect(base.motion).toEqual(DEFAULT_MOTION);
+    expect(base.motion).not.toBe(DEFAULT_MOTION);
+    expect(Object.isFrozen(DEFAULT_MOTION)).toBe(true);
+    // rentang dibatasi & dibulatkan
+    expect(normalizeMotion({ speed: 10, liquid: 150, tipDelay: 5000 })).toMatchObject({ speed: 50, liquid: 100, tipDelay: 1500 });
+    expect(normalizeMotion({ speed: 999, liquid: -5, tipDelay: 0 })).toMatchObject({ speed: 200, liquid: 0, tipDelay: 200 });
+    expect(normalizeMotion({ speed: 133.6, liquid: 42.4, tipDelay: 812.5 })).toMatchObject({ speed: 134, liquid: 42, tipDelay: 813 });
+    // nilai rusak jatuh ke bawaan
+    const bad = normalizeMotion({
+      speed: NaN, liquid: Infinity, tipDelay: '900', appear: 'meledak', close: 'besar', morph: 1, rows: null,
+      catStagger: 'ya', squish: 1, stretch: undefined, tip: 'false',
+    });
+    expect(bad).toEqual(DEFAULT_MOTION);
+    for (const raw of [null, undefined, 'x', 42, []]) expect(normalizeMotion(raw)).toEqual(DEFAULT_MOTION);
+    // pilihan & boolean yang valid diterima
+    const good = normalizeMotion({ appear: 'tanpa', close: 'pudar', morph: 'pudar', rows: 'tanpa', catStagger: false, squish: true, stretch: false, tip: false });
+    expect(good).toEqual({ ...DEFAULT_MOTION, appear: 'tanpa', close: 'pudar', morph: 'pudar', rows: 'tanpa', catStagger: false, squish: true, stretch: false, tip: false });
+    for (const a of ['embun', 'geser', 'pudar', 'tanpa'] as const) expect(normalizeMotion({ appear: a }).appear).toBe(a);
+    // fallback dipakai untuk yang tidak diisi; hasilnya objek baru
+    const fb = { ...DEFAULT_MOTION, speed: 150, tip: false };
+    const n = normalizeMotion({ liquid: 30 }, fb);
+    expect(n).toEqual({ ...fb, liquid: 30 });
+    expect(n).not.toBe(fb);
+  });
+  it('animasi lewat mergeConfig', () => {
+    const c = mergeConfig(base, { motion: { speed: 300, appear: 'geser', tip: false, tipDelay: 'x' } });
+    expect(c.motion).toEqual({ ...DEFAULT_MOTION, speed: 200, appear: 'geser', tip: false });
+    expect(mergeConfig(base, { motion: 'cepat' }).motion).toEqual(DEFAULT_MOTION);
+    // salinan, bukan referensi bersama
+    const d = mergeConfig(base, {});
+    d.motion.speed = 77; expect(base.motion.speed).toBe(100);
+  });
+  it('migrasi glass.liquid 0.3.0 → motion.liquid', () => {
+    // 70 = bawaan lama → kekenyalan baru tetap 0
+    const old = mergeConfig(base, { glass: { liquid: 70, transparency: 45 } });
+    expect(old.motion.liquid).toBe(0);
+    expect(old.motion).toEqual(DEFAULT_MOTION);
+    expect(old.glass).toEqual({ transparency: 45 });
+    // nilai yang sengaja diubah pengguna ikut pindah
+    expect(mergeConfig(base, { glass: { liquid: 40 } }).motion).toEqual({ ...DEFAULT_MOTION, liquid: 40 });
+    expect(mergeConfig(base, { glass: { liquid: 0 } }).motion.liquid).toBe(0);
+    expect(mergeConfig(base, { glass: { liquid: 100 } }).motion.liquid).toBe(100);
+    expect(mergeConfig(base, { glass: { liquid: 120 } }).motion.liquid).toBe(100);
+    expect(mergeConfig(base, { glass: { liquid: -3 } }).motion.liquid).toBe(0);
+    expect(mergeConfig(base, { glass: { liquid: NaN } }).motion.liquid).toBe(0);
+    expect(mergeConfig(base, { glass: { liquid: '40' } }).motion.liquid).toBe(0);
+    // glass hasil merge tidak lagi membawa liquid
+    expect(mergeConfig(base, { glass: { liquid: 40 } }).glass).toEqual({ transparency: 60 });
+    // objek motion eksplisit menang atas glass.liquid
+    expect(mergeConfig(base, { glass: { liquid: 40 }, motion: { liquid: 15 } }).motion.liquid).toBe(15);
+    expect(mergeConfig(base, { glass: { liquid: 40 }, motion: {} }).motion.liquid).toBe(0);
+    expect(mergeConfig(base, { glass: { liquid: 90 }, motion: { speed: 150 } }).motion).toEqual({ ...DEFAULT_MOTION, speed: 150 });
   });
   it('membuat file config default bila belum ada', () => {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'kilat-cfg-'));

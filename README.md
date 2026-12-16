@@ -21,7 +21,7 @@ Yang bisa dicari dan dibuka:
 ## Pasang
 
 ### Cara 1 – ZIP portabel (paling cepat)
-1. Ekstrak `Kilat-0.3.0-win-x64.zip` ke folder mana saja, misalnya `C:\Users\<nama>\Apps\Kilat`.
+1. Ekstrak `Kilat-0.3.1-win-x64.zip` ke folder mana saja, misalnya `C:\Users\<nama>\Apps\Kilat`.
 2. Buka folder `Kilat` hasil ekstrak, lalu jalankan `Kilat.exe`. Ikon petir muncul di tray (pojok kanan bawah).
 3. Tekan **Alt+Space**.
 
@@ -40,10 +40,18 @@ npm run dist
 ```
 
 Hasilnya ada di folder `release\`:
-- `Kilat-Setup-0.3.0.exe` (installer)
-- `Kilat-0.3.0-portable.exe` (satu file portabel)
+- `Kilat-Setup-0.3.1.exe` (installer)
+- `Kilat-0.3.1-portable.exe` (satu file portabel)
 
 Untuk mencoba tanpa membuat installer: `npm start`.
+
+### Mencopot Kilat
+Tidak perlu menghapus folder sendiri. Pilih salah satu:
+- klik kanan ikon petir di tray → **Copot Kilat…**,
+- **Pengaturan → Data & privasi → Copot Kilat…**, atau
+- buka Kilat lalu ketik `copot` dan tekan Enter.
+
+Kilat menanyakan konfirmasi dulu. Centang **Hapus juga data saya** (sudah tercentang) ikut menghapus pengaturan, catatan, riwayat clipboard, timer, dan indeks; hapus centangnya bila ingin menyimpannya. Setelah Kilat tertutup, aplikasinya dihapus, "Jalankan saat login" dimatikan, dan muncul pesan "Kilat sudah dicopot". Untuk versi ZIP, yang dihapus hanya file bawaan Kilat (tercatat di `resources\kilat-files.txt`); file lain yang Anda taruh di folder itu tidak disentuh. Catatan proses ada di `%TEMP%\kilat-uninstall.log`.
 
 ## Pintasan keyboard
 
@@ -100,7 +108,7 @@ Pilih gaya di **Pengaturan → Tampilan** atau klik kanan ikon petir di tray →
 | **Terminal Retro** | Layar CRT hijau dengan garis scan dan huruf monospace |
 | **Kertas Sketsa** | Kertas bergaris, garis seperti digambar tangan, sorotan stabilo |
 
-Untuk Liquid Glass ada dua slider: **Kekenyalan** (0% rapi tanpa pantulan, 100% sangat cair) dan **Transparansi** (makin tinggi makin bening). Agar kacanya bisa memburamkan isi layar, Kilat mengambil gambar area di belakangnya sesaat sebelum muncul, jadi membuka sekitar 0,1–0,2 detik lebih lambat di gaya ini saja. Gambar itu hanya disimpan di memori dan dibuang begitu Kilat ditutup.
+Untuk Liquid Glass ada slider **Transparansi** (makin tinggi makin bening). Gerakannya diatur di **Pengaturan → Animasi**: kecepatan, kekenyalan (0% halus seperti Spotlight, 100% kenyal seperti air), cara muncul dan menutup, gerak saat pindah kategori dan saat mengetik, serta efek kecil seperti keterangan tombol. Agar kacanya bisa memburamkan isi layar, Kilat mengambil gambar area di belakangnya sesaat sebelum muncul, jadi membuka sekitar 0,1–0,2 detik lebih lambat di gaya ini saja. Gambar itu hanya disimpan di memori dan dibuang begitu Kilat ditutup.
 
 Di bagian yang sama, **Urutan kategori** menentukan angka untuk `Tab`+angka dan urutan putaran `Tab`.
 

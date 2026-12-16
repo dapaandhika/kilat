@@ -31,6 +31,8 @@ export const SYSTEM_COMMANDS: SystemCommand[] = [
     action: { type: 'kilat', op: 'settings' } },
   { id: 'kilat-reindex', title: 'Indeks ulang file', subtitle: 'Kilat memindai ulang folder yang diindeks', keywords: ['indeks ulang', 'reindex', 'index', 'pindai', 'scan', 'refresh'], confirm: false,
     action: { type: 'kilat', op: 'reindex' } },
+  { id: 'kilat-uninstall', title: 'Copot Kilat', subtitle: 'Hapus Kilat dari komputer ini', keywords: ['copot', 'copot kilat', 'uninstall', 'hapus kilat', 'remove kilat'], confirm: false,
+    action: { type: 'kilat', op: 'uninstall' } },
   { id: 'taskmgr', title: 'Task Manager', subtitle: 'Pengelola tugas', keywords: ['task manager', 'taskmgr', 'proses', 'processes'], confirm: false,
     action: { type: 'system', command: 'taskmgr' }, exec: { file: 'taskmgr.exe', args: [] } },
 ];

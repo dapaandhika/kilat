@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import {
-  app, BrowserWindow, clipboard, desktopCapturer, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen, shell, Tray,
+  app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen, shell, Tray,
   type Display, type IpcMainEvent, type IpcMainInvokeEvent, type Rectangle,
 } from 'electron';
 import { loadConfig, saveConfig, STYLE_LABELS, STYLES, type Config, type Style } from './config';
@@ -21,6 +22,8 @@ import { RatesStore } from './features/currency';
 import { WinHelper, windowsPowerShell, type ProcInfo, type WinInfo } from './win/helper';
 import { Banner } from './banner';
 import { openSettings, type SettingsHost } from './settings';
+import { detectInstall, isSafeToRemoveDir, powershellArgs, type InstallKind } from './uninstall';
+import uninstallScript from './win/uninstall.ps1';
 import { FILTERS, type Filter, type Item, type ItemView, type Removable } from './types';
 
 /** Lebar kartu; jendela lebih besar karena ada margin transparan tempat bayangan memudar (lihat body di styles.css). */
@@ -183,7 +186,7 @@ async function showWindow(): Promise<void> {
 
 function showOpts(snapshot: string | null) {
   return {
-    animations: config.animations, style: config.style, order: config.categoryOrder, glass: config.glass, snapshot,
+    animations: config.animations, style: config.style, order: config.categoryOrder, glass: config.glass, motion: config.motion, snapshot,
   };
 }
 
@@ -224,7 +227,8 @@ function hideWindow(immediate = false): void {
   if (hiding) return;
   hiding = true;
   win.webContents.send('animate-out');
-  hideTimer = setTimeout(finishHide, 200);
+  // Cadangan bila renderer tidak menjawab: selalu lebih lama dari animasi tutup terlama (190 ms × 1/Kecepatan).
+  hideTimer = setTimeout(finishHide, Math.round((240 * 100) / config.motion.speed));
 }
 
 function finishHide(): void {
@@ -274,6 +278,7 @@ function trayMenu(): Menu {
     { label: 'Indeks ulang file', click: () => void reindex() },
     { label: 'Muat ulang konfigurasi', click: () => reloadConfig() },
     { type: 'separator' },
+    { label: 'Copot Kilat…', click: () => void confirmUninstall() },
     { label: 'Keluar', click: () => app.quit() },
   ]);
 }
@@ -530,6 +535,7 @@ async function runInternal(a: InternalAction): Promise<Outcome> {
       return timers.cancel(a.id) ? { ok: true } : { ok: false, error: 'timer sudah selesai' };
     case 'kilat':
       if (a.op === 'settings') { hideWindow(true); showSettings(); return { ok: true }; }
+      if (a.op === 'uninstall') { hideWindow(true); setTimeout(() => void confirmUninstall(), 50); return { ok: true }; }
       void reindex(true);
       return { ok: true };
   }
@@ -635,8 +641,67 @@ const settingsHost: SettingsHost = {
     }, true);
     return rates.data?.updated ?? null;
   },
+  tryLauncher: () => void showWindow(),
+  uninstall: parent => confirmUninstall(parent),
   version: app.getVersion(),
 };
+
+// ---------------------------------------------------------------- copot Kilat
+
+let uninstalling = false;
+
+/** Tanya dulu (data ikut dihapus secara bawaan), lalu copot. True bila pencopotan dimulai. */
+async function confirmUninstall(parent?: BrowserWindow | null): Promise<boolean> {
+  if (uninstalling) return false;
+  const install = detectInstall({ execPath: process.execPath, env: process.env, isPackaged: app.isPackaged, exists: p => fs.existsSync(p) });
+  const show = (o: Electron.MessageBoxOptions) => (parent && !parent.isDestroyed() ? dialog.showMessageBox(parent, o) : dialog.showMessageBox(o));
+  if (install.kind === 'dev' || !IS_WIN) {
+    await show({ type: 'info', title: 'Copot Kilat', message: 'Copot Kilat hanya tersedia di aplikasi yang sudah dipasang di Windows.' });
+    return false;
+  }
+  const res = await show({
+    type: 'warning',
+    title: 'Copot Kilat',
+    message: 'Copot Kilat dari komputer ini?',
+    detail: 'Kilat akan ditutup, lalu dihapus:\n• aplikasi Kilat\n• "Jalankan saat login"\n• pintasan Start Menu (bila ada)',
+    buttons: ['Batal', 'Copot Kilat'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+    checkboxLabel: 'Hapus juga data saya (pengaturan, catatan, riwayat clipboard, timer, indeks)',
+    checkboxChecked: true,
+  });
+  if (res.response !== 1) return false;
+  try {
+    startUninstall(install, res.checkboxChecked);
+    return true;
+  } catch (e) {
+    uninstalling = false;
+    console.error('[kilat] gagal memulai pencopotan', e);
+    await show({ type: 'error', title: 'Copot Kilat', message: 'Kilat gagal dicopot.', detail: String(e) });
+    return false;
+  }
+}
+
+function startUninstall(install: Exclude<InstallKind, { kind: 'dev' }>, deleteData: boolean): void {
+  uninstalling = true;
+  app.setLoginItemSettings({ openAtLogin: false });
+  const script = path.join(os.tmpdir(), `kilat-uninstall-${crypto.randomBytes(6).toString('hex')}.ps1`);
+  // BOM supaya Windows PowerShell 5.1 membaca skrip sebagai UTF-8.
+  fs.writeFileSync(script, '\ufeff' + uninstallScript, 'utf8');
+  const safe = (d: string) => isSafeToRemoveDir(d, {
+    home: os.homedir(), programFiles: [process.env.ProgramFiles ?? '', process.env['ProgramFiles(x86)'] ?? ''],
+  });
+  const args = powershellArgs({
+    script, parentPid: process.pid, install, dataDir: userData, deleteData,
+    startMenuDir: path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+    removeAppDir: install.kind === 'folder' && safe(install.dir),
+    removeParentDir: install.kind === 'folder' && safe(path.dirname(install.dir)),
+  });
+  const child = spawn(windowsPowerShell(), args, { detached: true, stdio: 'ignore', windowsHide: true });
+  child.unref();
+  app.quit();
+}
 
 function showSettings(): void {
   openSettings(settingsHost);

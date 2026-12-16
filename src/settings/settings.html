@@ -11,6 +11,7 @@
     <div class="brand"><img src="icon.png" alt="" width="28" height="28" /><span>Kilat</span></div>
     <a href="#umum" class="on"><span class="ni">⌨</span>Umum</a>
     <a href="#tampilan"><span class="ni">🎨</span>Tampilan</a>
+    <a href="#animasi"><span class="ni">🎞</span>Animasi</a>
     <a href="#pencarian"><span class="ni">🔍</span>Pencarian</a>
     <a href="#fitur"><span class="ni">✨</span>Fitur</a>
     <a href="#pintasan"><span class="ni">🌐</span>Pintasan web</a>
@@ -58,10 +59,6 @@
           </div>
         </div>
         <div class="row">
-          <div class="lbl"><b>Animasi</b><small>Muncul dan menutup dengan halus. Matikan untuk respons secepat mungkin.</small></div>
-          <div class="ctl"><input type="checkbox" class="switch" data-key="animations" aria-label="Animasi" /></div>
-        </div>
-        <div class="row">
           <div class="lbl"><b>Jalankan saat login</b><small>Kilat langsung siap setelah Windows menyala.</small></div>
           <div class="ctl"><input type="checkbox" class="switch" data-key="launchAtLogin" aria-label="Jalankan saat login" /></div>
         </div>
@@ -76,7 +73,7 @@
         </div>
         <div class="styles" role="radiogroup" aria-label="Gaya tampilan">
           <label class="sty"><input type="radio" name="style" value="klasik" data-key="style" /><span class="sp" data-s="klasik"><i class="pill"><em></em>Cari</i><i class="d"></i><i class="d"></i><i class="d"></i></span><b>Klasik</b><small>Rapi dan cepat</small></label>
-          <label class="sty"><input type="radio" name="style" value="glass" data-key="style" /><span class="sp" data-s="glass"><i class="pill"><em></em>Cari</i><i class="d"></i><i class="d"></i><i class="d"></i></span><b>Liquid Glass</b><small>Kaca bening, kenyal seperti jelly</small></label>
+          <label class="sty"><input type="radio" name="style" value="glass" data-key="style" /><span class="sp" data-s="glass"><i class="pill"><em></em>Cari</i><i class="d"></i><i class="d"></i><i class="d"></i></span><b>Liquid Glass</b><small>Kaca bening, gerak halus</small></label>
           <label class="sty"><input type="radio" name="style" value="aurora" data-key="style" /><span class="sp" data-s="aurora"><i class="pill"><em></em>Cari</i><i class="d"></i><i class="d"></i><i class="d"></i></span><b>Aurora Kilat</b><small>Pinggiran aurora + percikan</small></label>
           <label class="sty"><input type="radio" name="style" value="terminal" data-key="style" /><span class="sp" data-s="terminal"><i class="pill"><em>C:\&gt;</em>_</i><i class="d"></i><i class="d"></i><i class="d"></i></span><b>Terminal Retro</b><small>Layar CRT hijau</small></label>
           <label class="sty"><input type="radio" name="style" value="sketsa" data-key="style" /><span class="sp" data-s="sketsa"><i class="pill"><em></em>Cari</i><i class="d"></i><i class="d"></i><i class="d"></i></span><b>Kertas Sketsa</b><small>Garis tangan + stabilo</small></label>
@@ -86,10 +83,6 @@
       <div id="glass-tune" data-needs-style="glass">
         <h2>Atur kaca (Liquid Glass)</h2>
         <div class="card">
-          <div class="row">
-            <div class="lbl"><b>Kekenyalan</b><small>0% rapi tanpa pantulan · 100% sangat cair: kapsul memantul tiap ketikan, morph bergoyang lebih lama.</small></div>
-            <div class="ctl"><input id="glass-liquid" type="range" min="0" max="100" step="5" aria-label="Kekenyalan" /><output id="glass-liquid-v" for="glass-liquid"></output></div>
-          </div>
           <div class="row">
             <div class="lbl"><b>Transparansi</b><small>Makin tinggi makin bening dan blur makin tipis; bayangan teks menguat agar tetap terbaca.</small></div>
             <div class="ctl"><input id="glass-transparency" type="range" min="0" max="100" step="5" aria-label="Transparansi" /><output id="glass-transparency-v" for="glass-transparency"></output></div>
@@ -110,6 +103,73 @@
         <div class="row foot">
           <small id="order-msg" class="msg"></small>
           <div class="btns"><button id="order-reset" type="button">Kembalikan bawaan</button></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="animasi">
+      <h1>Animasi</h1>
+      <p class="muted">Atur sendiri seberapa cepat, seberapa kenyal, dan bagian mana yang bergerak. Tekan <b>Coba</b> untuk langsung melihat hasilnya.</p>
+      <div class="card">
+        <div class="row">
+          <div class="lbl"><b>Animasi</b><small>Matikan untuk respons secepat mungkin. Kilat juga mematuhi "Animation effects" Windows.</small></div>
+          <div class="ctl"><input type="checkbox" class="switch" data-key="animations" aria-label="Animasi" /></div>
+        </div>
+        <div class="row" data-needs="animations">
+          <div class="lbl"><b>Kecepatan</b><small>100% = bawaan · 50% lebih santai · 200% dua kali lebih cepat.</small></div>
+          <div class="ctl"><input type="range" data-range="motion.speed" min="50" max="200" step="10" aria-label="Kecepatan" /><output data-out="motion.speed"></output></div>
+        </div>
+        <div class="row" data-needs="animations">
+          <div class="lbl"><b>Kekenyalan</b><small>0% halus tanpa pantulan (seperti Spotlight) · 100% kenyal seperti air. Berlaku untuk Liquid Glass.</small></div>
+          <div class="ctl"><input type="range" data-range="motion.liquid" min="0" max="100" step="5" aria-label="Kekenyalan" /><output data-out="motion.liquid"></output></div>
+        </div>
+      </div>
+
+      <h2>Gerakan</h2>
+      <div class="card" data-needs="animations">
+        <div class="row">
+          <div class="lbl"><b>Saat muncul</b></div>
+          <div class="ctl"><select data-key="motion.appear" aria-label="Saat muncul"><option value="embun">Mengembun (buram → tajam)</option><option value="geser">Geser turun</option><option value="pudar">Pudar</option><option value="tanpa">Tanpa animasi</option></select></div>
+        </div>
+        <div class="row">
+          <div class="lbl"><b>Saat menutup</b></div>
+          <div class="ctl"><select data-key="motion.close" aria-label="Saat menutup"><option value="kecil">Mengecil</option><option value="pudar">Pudar</option><option value="tanpa">Tanpa animasi</option></select></div>
+        </div>
+        <div class="row">
+          <div class="lbl"><b>Pindah kategori</b><small>Tab, Tab+angka, atau klik tombol bulat.</small></div>
+          <div class="ctl"><select data-key="motion.morph" aria-label="Pindah kategori"><option value="luncur">Ikon meluncur</option><option value="pudar">Pudar cepat</option><option value="tanpa">Tanpa animasi</option></select></div>
+        </div>
+        <div class="row">
+          <div class="lbl"><b>Hasil saat mengetik</b></div>
+          <div class="ctl"><select data-key="motion.rows" aria-label="Hasil saat mengetik"><option value="luncur">Baris meluncur</option><option value="pudar">Pudar saja</option><option value="tanpa">Tanpa animasi</option></select></div>
+        </div>
+      </div>
+
+      <h2>Efek kecil</h2>
+      <div class="card" data-needs="animations">
+        <div class="row">
+          <div class="lbl"><b>Tombol kategori muncul bertahap</b><small>Liquid Glass: tombol bulat muncul satu per satu setelah kapsul.</small></div>
+          <div class="ctl"><input type="checkbox" class="switch" data-key="motion.catStagger" aria-label="Tombol kategori muncul bertahap" /></div>
+        </div>
+        <div class="row">
+          <div class="lbl"><b>Sorotan melar saat bergerak</b></div>
+          <div class="ctl"><input type="checkbox" class="switch" data-key="motion.stretch" aria-label="Sorotan melar saat bergerak" /></div>
+        </div>
+        <div class="row">
+          <div class="lbl"><b>Kapsul bergoyang saat mengetik</b><small>Liquid Glass.</small></div>
+          <div class="ctl"><input type="checkbox" class="switch" data-key="motion.squish" aria-label="Kapsul bergoyang saat mengetik" /></div>
+        </div>
+        <div class="row">
+          <div class="lbl"><b>Keterangan tombol</b><small>Liquid Glass: nama kategori dan pintasannya muncul saat kursor diam di tombol bulat.</small></div>
+          <div class="ctl"><input type="checkbox" class="switch" data-key="motion.tip" aria-label="Keterangan tombol" /></div>
+        </div>
+        <div class="row" data-needs="motion.tip">
+          <div class="lbl"><b>Jeda keterangan</b></div>
+          <div class="ctl"><input type="range" data-range="motion.tipDelay" data-unit=" ms" min="200" max="1500" step="50" aria-label="Jeda keterangan" /><output data-out="motion.tipDelay"></output></div>
+        </div>
+        <div class="row foot">
+          <small class="muted">Semua perubahan tersimpan otomatis.</small>
+          <div class="btns"><button id="motion-reset" type="button">Kembalikan bawaan</button><button id="motion-try" class="primary" type="button">Coba</button></div>
         </div>
       </div>
     </section>
@@ -254,6 +314,13 @@
         <div class="row">
           <div class="lbl"><b>Folder data</b><small id="data-dir" class="path"></small></div>
           <div class="ctl btns"><button id="open-config" type="button">Buka config.json</button><button id="open-data" type="button">Buka folder</button></div>
+        </div>
+      </div>
+      <h2>Copot Kilat</h2>
+      <div class="card">
+        <div class="row">
+          <div class="lbl"><b>Copot Kilat dari komputer ini</b><small>Menutup Kilat lalu menghapus aplikasinya, "Jalankan saat login", dan pintasan Start Menu. Anda akan ditanya dulu, termasuk apakah data ikut dihapus.</small></div>
+          <div class="ctl"><button class="danger" id="uninstall" type="button">Copot Kilat…</button></div>
         </div>
       </div>
     </section>

@@ -19,6 +19,12 @@ function mockLauncher() {
     { id: 'file:2', category: 'file', title: 'Laporan Keuangan 2024.xlsx', subtitle: 'C:\\Users\\nama\\Documents\\Kantor\\Keuangan\\2024\\Laporan Keuangan 2024.xlsx', canReveal: true, canCopy: true, verb: 'buka' },
     { id: 'cmd:restart', category: 'command', title: 'Mulai ulang', subtitle: 'Restart komputer', confirm: true, verb: 'jalankan' },
     { id: 'web:1', category: 'web', title: 'Cari di web: chrome', subtitle: 'Mesin pencari', verb: 'buka' },
+    // Aplikasi berawalan sama ("ka…") untuk uji frame saat mengetik di kategori Aplikasi.
+    { id: 'app:k1', category: 'app', title: 'Kalkulator', subtitle: 'Aplikasi', verb: 'buka' },
+    { id: 'app:k2', category: 'app', title: 'Kalender', subtitle: 'Aplikasi', verb: 'buka' },
+    { id: 'app:k3', category: 'app', title: 'Kamera', subtitle: 'Aplikasi', verb: 'buka' },
+    { id: 'app:k4', category: 'app', title: 'Kanvas Sketsa', subtitle: 'Aplikasi', verb: 'buka' },
+    { id: 'app:k5', category: 'app', title: 'Kalkulus Grafik', subtitle: 'Aplikasi', verb: 'buka' },
   ];
   const CLIPS = [
     { id: 'clip:1', category: 'clip', title: 'kode promo HEMAT50', subtitle: '18 karakter · 2 menit lalu', canCopy: true, canDelete: true, verb: 'tempel' },
@@ -67,7 +73,7 @@ function mockLauncher() {
     hidden() { window.__calls.push(['hidden']); },
     mouse(over) { window.__calls.push(['mouse', over]); },
     openSettings() { window.__calls.push(['openSettings']); },
-    onShow(f) { cb.show = f; window.__show = (o = {}) => cb.show({ animations: true, style: 'klasik', order: ['app', 'file', 'window', 'clip', 'command'], glass: { liquid: 70, transparency: 60 }, snapshot: null, ...o }); },
+    onShow(f) { cb.show = f; window.__show = (o = {}) => cb.show({ animations: true, style: 'klasik', order: ['app', 'file', 'window', 'clip', 'command'], glass: { transparency: 60 }, motion: { liquid: 0 }, snapshot: null, ...o }); },
     onAnimateOut(f) { window.__animateOut = f; },
     onHidden(f) { window.__hidden = f; },
     onRefresh(f) { window.__refresh = f; },
@@ -85,7 +91,9 @@ function mockSettings() {
     hotkey: 'Alt+Space', fallbackHotkey: 'Control+Space', searchEngine: 'https://www.google.com/search?q={q}',
     roots: [{ path: 'C:\\Users\\nama\\Desktop', depth: 8 }, { path: 'C:\\Users\\nama\\Documents', depth: 8 }, { path: 'C:\\Users\\nama\\Downloads', depth: 8 }],
     exclude: ['node_modules', '.git', 'AppData', '$Recycle.Bin'], skipHidden: true, maxIndexEntries: 1000000, launchAtLogin: true,
-    theme: 'system', animations: true, style: 'klasik', categoryOrder: ['app', 'file', 'window', 'clip', 'command'], glass: { liquid: 70, transparency: 60 }, pasteOnEnter: true, baseCurrency: 'IDR',
+    theme: 'system', animations: true, style: 'klasik', categoryOrder: ['app', 'file', 'window', 'clip', 'command'], glass: { transparency: 60 },
+    motion: { speed: 100, liquid: 0, appear: 'embun', catStagger: true, morph: 'luncur', rows: 'luncur', squish: false, stretch: true, tip: true, tipDelay: 650, close: 'kecil' },
+    pasteOnEnter: true, baseCurrency: 'IDR',
     features: { clipboard: true, clipboardPersist: false, windows: true, shortcuts: true, currency: true, emoji: true, kill: true, notes: true, timers: true },
     webShortcuts: shortcuts,
   };
@@ -473,7 +481,10 @@ async function launcher(browser, scheme) {
   await page.fill('#q', 'xss');
   await page.waitForFunction(() => document.querySelector('.row .title')?.textContent.startsWith('<img'));
   assert.equal(await page.evaluate(() => window.__xss), undefined);
-  assert.equal(await page.$$eval('.row img, .row b, .row i', els => els.length), 0);
+  // Satu-satunya elemen yang boleh ada: sorotan teks cocok milik Kilat sendiri (<b class="m">, isinya teks biasa).
+  assert.equal(await page.$$eval('.row img, .row b:not(.m), .row i, .row .m *', els => els.length), 0);
+  assert.deepEqual(await page.$$eval('.row b.m', els => els.map(e => e.textContent)), ['xss']);
+  assert.equal(await page.$eval('.row .title', e => e.textContent), '<img src=x onerror="window.__xss=1">');
 
   assert.deepEqual(errors, [], 'tidak ada error di konsol');
   await ctx.close();
@@ -562,6 +573,56 @@ async function settings(browser, scheme) {
   await page.click('[data-confirm="clear-clipboard"]');
   await page.waitForFunction(() => window.__ops.some(x => x[1] === 'clear-clipboard'));
 
+  // Tampilan: hanya transparansi kaca; "Kekenyalan" pindah ke Animasi.
+  assert.equal(await page.$$eval('#glass-liquid', e => e.length), 0, 'slider kekenyalan lama sudah tidak ada');
+  assert.equal(await page.$eval('#glass-transparency', e => e.value), '60');
+
+  // Animasi: slider & pilihan tersimpan ke config.motion; "Kembalikan bawaan" memulihkan semuanya.
+  const DEF_MOTION = { speed: 100, liquid: 0, appear: 'embun', catStagger: true, morph: 'luncur', rows: 'luncur', squish: false, stretch: true, tip: true, tipDelay: 650, close: 'kecil' };
+  const rangeOut = key => page.$eval(`[data-out="${key}"]`, e => e.textContent);
+  const setRange = (key, v) => page.$eval(`[data-range="${key}"]`, (e, x) => { e.value = String(x); e.dispatchEvent(new Event('input', { bubbles: true })); }, v);
+  await page.click('#nav a[href="#animasi"]');
+  assert.equal(await page.$eval('[data-range="motion.speed"]', e => e.value), '100');
+  assert.equal(await rangeOut('motion.speed'), '100%');
+  assert.equal(await rangeOut('motion.liquid'), '0%');
+  assert.equal(await rangeOut('motion.tipDelay'), '650 ms');
+  assert.equal(await page.$eval('[data-key="motion.appear"]', e => e.value), 'embun');
+  assert.equal(await page.$eval('[data-key="motion.catStagger"]', e => e.checked), true);
+  assert.equal(await page.$eval('[data-key="motion.squish"]', e => e.checked), false);
+  await setRange('motion.speed', 150);
+  assert.equal(await rangeOut('motion.speed'), '150%');
+  await page.selectOption('[data-key="motion.appear"]', 'geser');
+  await page.waitForFunction(() => { const c = window.__saves.at(-1); return c && c.motion.speed === 150 && c.motion.appear === 'geser'; }, null, { timeout: 3000 });
+  assert.deepEqual((await lastSave()).motion, { ...DEF_MOTION, speed: 150, appear: 'geser' });
+  // Nilai di luar rentang dibatasi oleh min/max slider.
+  await setRange('motion.tipDelay', 5000);
+  await page.waitForFunction(() => window.__saves.at(-1)?.motion.tipDelay === 1500, null, { timeout: 3000 });
+  assert.equal(await rangeOut('motion.tipDelay'), '1500 ms');
+  await setRange('motion.liquid', 40);
+  await page.selectOption('[data-key="motion.close"]', 'pudar');
+  await page.click('[data-key="motion.tip"]');
+  await page.waitForFunction(() => { const c = window.__saves.at(-1); return c && c.motion.liquid === 40 && c.motion.close === 'pudar' && c.motion.tip === false; }, null, { timeout: 3000 });
+  assert.ok(await page.$eval('[data-needs="motion.tip"]', e => e.classList.contains('off')), 'jeda keterangan nonaktif saat keterangan mati');
+  assert.equal((await lastSave()).glass.transparency, 60, 'kaca tidak tersentuh');
+  if (scheme === 'dark') await page.screenshot({ path: path.join(outDir, 'pengaturan-animasi.png') });
+  await page.click('#motion-reset');
+  await page.waitForFunction(d => JSON.stringify(window.__saves.at(-1).motion) === JSON.stringify(d), DEF_MOTION, { timeout: 3000 });
+  assert.deepEqual((await lastSave()).motion, DEF_MOTION);
+  assert.equal((await lastSave()).animations, true, 'reset juga menyalakan animasi lagi');
+  assert.equal(await page.$eval('[data-key="animations"]', e => e.checked), true);
+  assert.equal(await page.$eval('[data-range="motion.speed"]', e => e.value), '100');
+  assert.equal(await rangeOut('motion.speed'), '100%');
+  assert.equal(await page.$eval('[data-key="motion.appear"]', e => e.value), 'embun');
+  assert.equal(await page.$eval('[data-key="motion.tip"]', e => e.checked), true);
+  assert.ok(!(await page.$eval('[data-needs="motion.tip"]', e => e.classList.contains('off'))));
+  // "Coba": simpan seketika lalu buka Kilat.
+  await setRange('motion.speed', 70);
+  const nSaves = (await saves()).length;
+  await page.click('#motion-try');
+  await page.waitForFunction(() => window.__ops.some(x => x[0] === 'action' && x[1] === 'try-launcher'));
+  assert.ok((await saves()).length > nSaves, 'Coba menyimpan dulu');
+  assert.equal((await lastSave()).motion.speed, 70);
+
   // Navigasi samping mengikuti posisi gulir.
   await page.click('#nav a[href="#fitur"]');
   await page.waitForFunction(() => document.querySelector('#nav a.on')?.getAttribute('href') === '#fitur');
@@ -629,6 +690,142 @@ async function layoutAndEdges(browser) {
   await ctx.close();
 }
 
+const frameFails = [];
+
+/** Liquid Glass + Pengaturan → Animasi: keterangan tombol (#tip) dan uji per-frame saat mengetik. */
+async function glassMotion(browser) {
+  const ctx = await browser.newContext({ viewport: { width: VW, height: VH }, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.addInitScript(mockLauncher);
+  await page.goto(launcherUrl);
+  await page.waitForSelector('#q');
+  const open = async (motion = {}) => {
+    await page.mouse.move(PAD_X + 300, VH - 10); // kursor jauh dari tombol kategori
+    await page.evaluate(m => { window.__animateOut(); window.__hidden(); window.__show({ style: 'glass', motion: m }); }, motion);
+    await sleep(1000); // kapsul + tombol kategori selesai muncul bertahap
+  };
+  const tipDisplay = () => page.$eval('#tip', e => getComputedStyle(e).display);
+
+  // --- (a) Keterangan muncul setelah kursor diam selama motion.tipDelay, hilang saat kursor pergi.
+  for (const delay of [650, 300]) {
+    await open(delay === 650 ? {} : { tipDelay: delay });
+    assert.equal(await tipDisplay(), 'none', 'keterangan tersembunyi sebelum hover');
+    const t0 = Date.now();
+    await page.hover('.cat[data-cat=file]');
+    await sleep(Math.max(0, delay - 150 - (Date.now() - t0)));
+    assert.equal(await tipDisplay(), 'none', `belum muncul sebelum jeda ${delay} ms`);
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('tip')).display === 'flex', null, { timeout: 3000, polling: 10 });
+    const dt = Date.now() - t0;
+    assert.ok(dt >= delay - 60 && dt <= delay + 450, `keterangan muncul setelah ~${delay} ms (${dt} ms)`);
+    const txt = await page.textContent('#tip');
+    assert.match(txt, /File/); assert.match(txt, /Tab/); assert.match(txt, /2/);
+    await page.mouse.move(PAD_X + 300, VH - 10);
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('tip')).display === 'none', null, { timeout: 1000 });
+  }
+  // Pindah kategori lewat hover lain: keterangan mengikuti tombol baru.
+  await page.hover('.cat[data-cat=app]');
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('tip')).display === 'flex', null, { timeout: 3000 });
+  assert.match(await page.textContent('#tip'), /Aplikasi/);
+  await page.mouse.move(PAD_X + 300, VH - 10);
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('tip')).display === 'none', null, { timeout: 1000 });
+  // motion.tip = false: tidak pernah muncul.
+  await open({ tip: false });
+  await page.hover('.cat[data-cat=file]');
+  const seen = await page.evaluate(() => new Promise(res => {
+    let shown = false; const t0 = performance.now();
+    const f = () => { if (getComputedStyle(document.getElementById('tip')).display !== 'none') shown = true; if (performance.now() - t0 < 1600) requestAnimationFrame(f); else res(shown); };
+    requestAnimationFrame(f);
+  }));
+  assert.equal(seen, false, 'tip:false → keterangan tidak pernah muncul');
+  await page.mouse.move(PAD_X + 300, VH - 10);
+
+  // --- (b) Per frame saat mengetik di kategori Aplikasi: footer menempel di dasar panel,
+  //         baris terlihat tidak bertumpuk (termasuk baris yang keluar di #gone), dan dengan
+  //         gerak bawaan (Kekenyalan 0) tinggi panel monoton di antara ketikan lambat.
+  for (const variant of [{}, { liquid: 100 }, { rows: 'pudar' }, { speed: 200 }]) {
+    await open(variant);
+    await page.fill('#q', '');
+    await page.keyboard.down('Tab'); await page.keyboard.press('Digit1'); await page.keyboard.up('Tab');
+    await page.waitForFunction(() => document.querySelectorAll('#list > li').length === 7);
+    await sleep(1200);
+    await page.evaluate(() => {
+      const d = document, S = window.__samples = [];
+      window.__mark = n => S.push({ mark: n });
+      const loop = () => {
+        const res = d.getElementById('res').getBoundingClientRect();
+        const foot = d.getElementById('foot').getBoundingClientRect();
+        const sc = d.getElementById('scroller').getBoundingClientRect();
+        const lis = [...d.querySelectorAll('#list > li, #gone > li')].map(li => {
+          const r = li.getBoundingClientRect();
+          return { id: li.querySelector('.title')?.textContent, top: r.top, bot: r.bottom, o: +getComputedStyle(li).opacity, gone: li.parentElement.id === 'gone' };
+        });
+        S.push({ resH: res.height, resBot: res.bottom, footBot: foot.bottom, footTop: foot.top, scTop: sc.top, scBot: sc.bottom, lis });
+        if (window.__sampling) requestAnimationFrame(loop);
+      };
+      window.__sampling = true; requestAnimationFrame(loop);
+    });
+    const type = async (keys, gap) => {
+      for (const k of keys) {
+        await page.evaluate(n => window.__mark(n), k);
+        await page.keyboard.press(k);
+        await sleep(gap);
+      }
+    };
+    const BS = ['Backspace', 'Backspace', 'Backspace'];
+    await type(['k', 'a', 'l'], 650);
+    await type(BS, 650);
+    await type(['k', 'a', 'l'], 45);
+    await sleep(600);
+    await type(BS, 45);
+    await sleep(900);
+    const S = await page.evaluate(() => { window.__sampling = false; return window.__samples; });
+    assert.equal(await page.$$eval('#list > li', l => l.length), 7, 'kembali ke 7 aplikasi');
+    assert.equal(await page.$eval('#chip-lbl', e => e.textContent), 'Aplikasi', 'tetap di kategori Aplikasi');
+    const frames = S.filter(x => !x.mark);
+    assert.ok(frames.length > 100, `cukup frame tersampel (${frames.length})`);
+    const name = JSON.stringify(variant);
+    let footBad = 0;
+    const overlap = [];
+    let seg = '';
+    S.forEach((x, n) => { if (x.mark) seg = `${x.mark}@${S.slice(0, n).filter(y => y.mark).length}`; else x.seg = seg; });
+    for (const f of frames) {
+      if (f.resH > 40 && Math.abs(f.footBot - f.resBot) > 1.5) footBad++;
+      const vis = f.lis.filter(l => l.o > 0.15 && l.bot > f.scTop + 2 && l.top < f.scBot - 2);
+      for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) {
+        const a = vis[i], b = vis[j];
+        const ov = Math.min(a.bot, b.bot) - Math.max(a.top, b.top);
+        if (ov > 10) overlap.push(`${a.id}${a.gone ? '(keluar)' : ''} ${a.o.toFixed(2)} × ${b.id}${b.gone ? '(keluar)' : ''} ${b.o.toFixed(2)} ${ov.toFixed(0)} px setelah ${f.seg}`);
+      }
+    }
+    // Pemeriksaan per frame dikumpulkan (tidak langsung melempar) supaya uji lain tetap berjalan;
+    // proses tetap keluar dengan kode 1 di akhir bila ada yang gagal.
+    const fail = (msg, list) => { frameFails.push(`${msg}\n      ${[...new Set(list)].slice(0, 8).join('\n      ')}`); };
+    if (footBad) fail(`${name}: footer tidak menempel di dasar panel pada ${footBad} frame`, []);
+    if (overlap.length) fail(`${name}: baris bertumpuk (> 10 px) pada ${overlap.length} pasangan-frame`, overlap);
+    if (!variant.liquid) {
+      const marks = S.map((x, i) => (x.mark ? i : -1)).filter(i => i >= 0);
+      const bounces = [];
+      for (let k = 0; k < 6; k++) {
+        const seg = S.slice(marks[k] + 1, marks[k + 1]).filter(x => !x.mark).map(x => x.resH);
+        let dir = 0;
+        for (let i = 1; i < seg.length; i++) {
+          const d = seg[i] - seg[i - 1];
+          if (Math.abs(d) < 0.3) continue;
+          if (dir && Math.sign(d) !== dir) { bounces.push(`${S[marks[k]].mark}#${k}: ${seg.slice(Math.max(0, i - 3), i + 2).map(h => h.toFixed(1)).join(',')}`); break; }
+          dir = Math.sign(d);
+        }
+      }
+      if (bounces.length) fail(`${name}: tinggi panel memantul`, bounces);
+    }
+    console.log(`  frame mengetik ${name}: ${frames.length} frame, footer ${footBad ? 'GAGAL' : 'ok'}, tumpukan ${overlap.length ? 'GAGAL' : 'ok'}`);
+  }
+  assert.deepEqual(errors, [], 'tidak ada error di konsol (glass + animasi)');
+  await ctx.close();
+}
+
 /** Windows "Animation effects" mati (prefers-reduced-motion): semua instan, tanpa rAF. */
 async function reducedMotion(browser) {
   const ctx = await browser.newContext({ viewport: { width: VW, height: VH }, reducedMotion: 'reduce' });
@@ -664,10 +861,15 @@ async function reducedMotion(browser) {
   const browser = await chromium.launch();
   await reducedMotion(browser);
   await layoutAndEdges(browser);
+  await glassMotion(browser);
   for (const scheme of ['dark', 'light']) {
     await launcher(browser, scheme);
     await settings(browser, scheme);
   }
   await browser.close();
+  if (frameFails.length) {
+    console.error(`\nUji per-frame Liquid Glass GAGAL (${frameFails.length}):\n  - ${frameFails.join('\n  - ')}`);
+    process.exit(1);
+  }
   console.log(`UI OK (peluncur + pengaturan, gelap & terang); screenshot di ${outDir}`);
 })().catch(e => { console.error(e); process.exit(1); });

@@ -55,13 +55,21 @@ function setPath(obj: Record<string, unknown>, key: string, v: unknown): void {
   target[last] = v;
 }
 
-function bindInputs(): void {
+/** Tampilkan nilai cfg di semua kontrol data-key (dipakai lagi setelah "Kembalikan bawaan"). */
+function paintInputs(): void {
   for (const node of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-key]')) {
-    const key = node.dataset.key!;
-    const v = getPath(cfg, key);
+    const v = getPath(cfg, node.dataset.key!);
     if (node instanceof HTMLInputElement && node.type === 'checkbox') node.checked = v === true;
     else if (node instanceof HTMLInputElement && node.type === 'radio') node.checked = node.value === v;
     else node.value = String(v ?? '');
+  }
+  updateDependents();
+}
+
+function bindInputs(): void {
+  paintInputs();
+  for (const node of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-key]')) {
+    const key = node.dataset.key!;
     node.addEventListener('change', () => {
       const val = node instanceof HTMLInputElement && node.type === 'checkbox' ? node.checked : node.value;
       setPath(cfg as unknown as Record<string, unknown>, key, val);
@@ -191,7 +199,7 @@ const CAT_LABELS: Record<Cat, { name: string; hint: string }> = {
 };
 
 function bindGlass(): void {
-  const pairs = [['liquid', 'glass-liquid'], ['transparency', 'glass-transparency']] as const;
+  const pairs = [['transparency', 'glass-transparency']] as const;
   const paint = () => {
     for (const [k, id] of pairs) {
       $<HTMLInputElement>(id).value = String(cfg.glass[k]);
@@ -208,6 +216,45 @@ function bindGlass(): void {
   }
   $('glass-reset').addEventListener('click', () => { cfg.glass = { ...state.defaults.glass }; paint(); scheduleSave(); });
   paint();
+}
+
+// ------------------------------------------------------------ animasi
+
+/** Slider angka (data-range="motion.speed") dengan keluaran <output data-out>; nilai dibatasi min/max. */
+function paintRanges(): void {
+  for (const r of document.querySelectorAll<HTMLInputElement>('[data-range]')) {
+    const key = r.dataset.range!;
+    const v = Number(getPath(cfg, key));
+    r.value = String(v);
+    const out = document.querySelector<HTMLOutputElement>(`[data-out="${key}"]`);
+    if (out) out.textContent = `${v}${r.dataset.unit ?? '%'}`;
+  }
+}
+
+function bindMotion(): void {
+  for (const r of document.querySelectorAll<HTMLInputElement>('[data-range]')) {
+    const key = r.dataset.range!;
+    r.addEventListener('input', () => {
+      const v = Math.max(Number(r.min), Math.min(Number(r.max), Math.round(Number(r.value)) || Number(r.min)));
+      setPath(cfg as unknown as Record<string, unknown>, key, v);
+      paintRanges();
+      scheduleSave();
+    });
+  }
+  $('motion-reset').addEventListener('click', () => {
+    cfg.motion = { ...state.defaults.motion };
+    cfg.animations = state.defaults.animations;
+    paintInputs();
+    paintRanges();
+    scheduleSave();
+  });
+  // Simpan dulu (tanpa menunggu jeda), lalu buka Kilat supaya perubahan langsung terlihat.
+  $('motion-try').addEventListener('click', async () => {
+    window.clearTimeout(saveTimer);
+    await save();
+    await api.action('try-launcher');
+  });
+  paintRanges();
 }
 
 function renderOrder(focusIdx = -1, focusDir: 'up' | 'down' = 'up'): void {
@@ -429,6 +476,8 @@ function bindData(): void {
     });
   }
   $('open-data').addEventListener('click', () => void api.action('open-data'));
+  // Copot: konfirmasi ada di dialog Windows (dengan centang "hapus data"), bukan klik ganda.
+  $('uninstall').addEventListener('click', () => void api.action('uninstall'));
   $('open-config').addEventListener('click', () => void api.action('open-config'));
   $('refresh-rates').addEventListener('click', async () => {
     const btn = $<HTMLButtonElement>('refresh-rates');
@@ -474,6 +523,7 @@ async function start(): Promise<void> {
   bindInputs();
   bindHotkey();
   bindGlass();
+  bindMotion();
   bindOrder();
   bindEngine();
   bindFolders();

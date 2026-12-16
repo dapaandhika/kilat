@@ -14,7 +14,7 @@ export interface SettingsState {
   platform: string;
 }
 
-export type SettingsOp = 'reindex' | 'clear-clipboard' | 'clear-notes' | 'clear-usage' | 'open-data' | 'open-config' | 'refresh-rates';
+export type SettingsOp = 'reindex' | 'clear-clipboard' | 'clear-notes' | 'clear-usage' | 'open-data' | 'open-config' | 'refresh-rates' | 'try-launcher' | 'uninstall';
 
 export interface SettingsApi {
   get(): Promise<SettingsState>;

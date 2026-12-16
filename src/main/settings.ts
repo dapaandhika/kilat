@@ -21,6 +21,10 @@ export interface SettingsHost {
   openDataDir(): void;
   openConfigFile(): void;
   refreshRates(): Promise<number | null>;
+  /** Buka peluncur untuk mencoba pengaturan animasi. */
+  tryLauncher(): void;
+  /** Tanya lalu copot Kilat (jendela pengaturan sebagai induk dialog). */
+  uninstall(parent: BrowserWindow | null): Promise<boolean>;
   /** Diisi oleh jendela pengaturan saat terbuka. */
   onStatus?: (s: SettingsStatus) => void;
 }
@@ -115,6 +119,8 @@ function registerIpc(host: SettingsHost): void {
       case 'open-data': host.openDataDir(); return true;
       case 'open-config': host.openConfigFile(); return true;
       case 'refresh-rates': return host.refreshRates();
+      case 'try-launcher': host.tryLauncher(); return true;
+      case 'uninstall': return host.uninstall(win);
       default: return null;
     }
   });

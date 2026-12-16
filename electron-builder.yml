@@ -8,6 +8,7 @@ files:
   - "!dist/**/*.map"
   - assets/**/*
   - package.json
+afterPack: scripts/after-pack.cjs
 asarUnpack:
   - dist/main/indexer-worker.js
 win:

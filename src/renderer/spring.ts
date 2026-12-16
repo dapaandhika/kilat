@@ -38,6 +38,9 @@ let last = 0;
 let ticking = false;
 /** Jam animasi (detik), hanya maju selagi loop berjalan; dipakai tween. */
 let clock = 0;
+/** Pengali kecepatan semua spring & tween (Pengaturan → Animasi → Kecepatan). 1 = normal. */
+let timeScale = 1;
+export function setTimeScale(s: number): void { timeScale = Number.isFinite(s) && s > 0 ? s : 1; }
 
 export class Spring {
   value: number;
@@ -164,7 +167,8 @@ function sleep(s: Spring): void {
 function tick(now: number): void {
   frame = 0;
   ticking = true;
-  const dt = last ? Math.min(Math.max((now - last) / 1000, 0), MAX_DT) : SUBSTEP;
+  // Waktu animasi = waktu nyata × kecepatan (dibatasi dulu, supaya lag besar tetap tidak "meledak").
+  const dt = (last ? Math.min(Math.max((now - last) / 1000, 0), MAX_DT) : SUBSTEP) * timeScale;
   last = now;
   clock += dt;
   // Fisika maju paling banyak 8 substep; setiap substep ≤ 1/120 s supaya tetap stabil.

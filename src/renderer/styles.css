@@ -4,6 +4,7 @@
  */
 @font-face { font-family: 'Patrick Hand'; src: url('fonts/PatrickHand-latin.woff2') format('woff2'); font-display: swap; }
 @property --ang { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+@property --hv { syntax: '<number>'; inherits: true; initial-value: 0; }
 
 :root {
   --bg: rgba(250, 250, 252, 0.97);
@@ -74,6 +75,9 @@ svg.ic { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: roun
 #scroller { position: relative; overflow: hidden auto; }
 #scroller::-webkit-scrollbar { width: 0; }
 #list { list-style: none; margin: 0; padding: 6px 0; position: relative; z-index: 1; }
+/* Baris yang sedang memudar keluar (Liquid Glass), di posisi lamanya. */
+#gone { position: absolute; left: 0; right: 0; top: 0; z-index: 1; pointer-events: none; }
+.title b.m { font-weight: inherit; }
 
 /* Sorotan pilihan di belakang baris; posisi & efek melar digerakkan spring. */
 #hl { position: absolute; left: 8px; right: 8px; top: 0; height: var(--row); border-radius: 12px; background: var(--sel); }
@@ -95,7 +99,8 @@ svg.ic { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: roun
 .tag { font-size: 11.5px; color: var(--muted); flex: none; }
 .num { font-size: 11.5px; color: var(--muted); flex: none; min-width: 40px; text-align: right; }
 
-#foot { height: 34px; display: flex; align-items: center; gap: 4px 14px; padding: 0 16px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+/* Footer menempel di tepi bawah panel (ikut tinggi panel yang beranimasi). */
+#foot { position: absolute; left: 0; right: 0; bottom: 0; height: 34px; display: flex; align-items: center; gap: 4px 14px; padding: 0 16px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 #keys { display: flex; gap: 12px; overflow: hidden; }
 kbd { font: inherit; font-size: 10.5px; padding: 1px 5px; border-radius: 4px; background: var(--kbd); margin: 0 1px; }
 #status { margin-left: auto; }
@@ -105,31 +110,75 @@ kbd { font: inherit; font-size: 10.5px; padding: 1px 5px; border-radius: 4px; ba
 
 /* ---------------------------------------------------------------- Klasik: memakai variabel bawaan di atas. */
 
-/* ---------------------------------------------------------------- Liquid Glass */
-body[data-style=glass] { --bg: rgba(255,255,255,var(--gt)); --fg: #1d1d1f; --muted: rgba(29,29,31,.62); --line: rgba(255,255,255,.35); --sel: rgba(255,255,255,.42);
-  --sel-fg: #1d1d1f; --accent: #0a64ff; --kbd: rgba(255,255,255,.45);
-  --border: 1px solid rgba(255,255,255,.42);
-  --shadow: inset 0 1.5px 1px rgba(255,255,255,.75), inset 0 -1px 1px rgba(255,255,255,.22), inset 0 0 18px rgba(255,255,255,.12), 0 8px 24px rgba(0,0,0,.18); }
-@media (prefers-color-scheme: dark) {
-  body[data-style=glass] { --bg: rgba(24,24,30,var(--gt)); --fg: #f5f5f7; --muted: rgba(245,245,247,.62); --line: rgba(255,255,255,.14); --sel: rgba(255,255,255,.16);
-    --sel-fg: #fff; --accent: #64a8ff; --kbd: rgba(255,255,255,.14); }
+/* ---------------------------------------------------------------- Liquid Glass (mengikuti video referensi)
+   Lapisan di dalam .surf: potongan layar buram (.gbg, z -2) → pembiasan tepi (::before, z -1)
+   → tint + kilau + bibir kaca (::after, z -1) → isi. Background/inset-shadow milik .surf sendiri
+   tidak dipakai, karena dilukis DI BAWAH anak ber-z-index negatif. */
+body[data-style=glass] {
+  --bg: rgba(255, 251, 245, var(--gt)); --fg: #1d1d1f; --muted: rgba(29,29,31,.56); --line: rgba(255,255,255,.5);
+  --sel: rgba(255,255,255,.6); --sel-fg: #1d1d1f; --accent: #0a64ff; --kbd: rgba(255,255,255,.66);
+  --rim: rgba(255,255,255,.85); --rim2: rgba(255,255,255,.38); --spec: rgba(255,255,255,.62); --btn: .5; --ico: #3a3a3e;
+  --border: 0;
+  /* Bayangan lebar & lembut; jangkauannya tetap di dalam margin transparan jendela. */
+  --shadow: 0 1px 2px rgba(60,40,20,.08), 0 10px 28px rgba(60,40,20,.16);
 }
-body[data-style=glass].snap .gbg { display: block; }
-/* Urutan lapisan di dalam .surf: potongan layar buram (.gbg, z -2) → tint + kilau (::after, z -1) → isi.
-   Tint harus di ::after, bukan background .surf: background induk dilukis DI BAWAH anak ber-z-index negatif. */
+@media (prefers-color-scheme: dark) {
+  body[data-style=glass] {
+    --bg: rgba(26, 26, 32, var(--gt)); --fg: #f5f5f7; --muted: rgba(245,245,247,.7); --line: rgba(255,255,255,.1); --sel: rgba(255,255,255,.14);
+    --sel-fg: #fff; --accent: #64a8ff; --kbd: rgba(255,255,255,.14);
+    --rim: rgba(255,255,255,.3); --rim2: rgba(255,255,255,.1); --spec: rgba(255,255,255,.16); --btn: .45; --ico: #e6e6ea;
+    --shadow: 0 1px 2px rgba(0,0,0,.25), 0 10px 28px rgba(0,0,0,.38);
+  }
+}
+body[data-style=glass] { --rs-w: calc(var(--vw) * 1.08); --rs-h: calc(var(--vh) * 1.08); }
+body[data-style=glass].snap .gbg { display: block; filter: blur(var(--gb)) saturate(1.5) brightness(1.04); }
 body[data-style=glass] .surf { background: transparent; }
+body[data-style=glass].snap .surf::before { content: ''; position: absolute; inset: 0; border-radius: inherit; z-index: -1; pointer-events: none;
+  background-image: var(--snap); background-repeat: no-repeat; background-size: var(--rs-w) var(--rs-h); background-position: var(--rx, 0) var(--ry, 0);
+  filter: blur(calc(var(--gb) * .3)) saturate(1.7) brightness(1.08); opacity: .9;
+  -webkit-mask: linear-gradient(90deg, #000, transparent 10px, transparent calc(100% - 10px), #000), linear-gradient(#000, transparent 9px, transparent calc(100% - 9px), #000);
+  -webkit-mask-composite: source-over; mask-composite: add; }
 body[data-style=glass] .surf::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1;
-  background: radial-gradient(120% 90% at calc(15% + var(--hx, 0%)) calc(-10% + var(--hy, 0%)), rgba(255,255,255,.55), transparent 45%),
-    linear-gradient(160deg, rgba(255,255,255,.18), transparent 35%, transparent 70%, rgba(255,255,255,.12)),
-    linear-gradient(var(--bg), var(--bg)); }
-body[data-style=glass] .cat { color: var(--fg); }
+  background:
+    radial-gradient(130% 110% at calc(12% + var(--hx, 0%)) calc(-35% + var(--hy, 0%)), var(--spec), transparent 46%),
+    linear-gradient(rgba(255,255,255,calc(var(--hv) * .32)), rgba(255,255,255,calc(var(--hv) * .32))),
+    linear-gradient(var(--bg), var(--bg));
+  box-shadow: inset 0 1px 0 var(--rim), inset 0 0 0 1px var(--rim2), inset 0 -1px 1px rgba(255,255,255,.16); }
+/* Tombol kategori: kaca yang lebih bening dari kapsul; hover memutih (+ membesar lewat spring). */
+body[data-style=glass] .cat { --bg: rgba(255, 251, 245, calc(var(--gt) * var(--btn))); color: var(--ico); transition: --hv .16s ease-out; }
+@media (prefers-color-scheme: dark) { body[data-style=glass] .cat { --bg: rgba(40, 40, 48, calc(var(--gt) * var(--btn))); } }
+body[data-style=glass] .cat.hov { --hv: 1; }
+body[data-style=glass] .cat svg { width: 21px; height: 21px; }
+body[data-style=glass] .cat:hover { filter: none; }
+/* Ikon yang meluncur: mulai sebagai kaca, lalu terisi warna kategori (dan sebaliknya saat kembali). */
+body[data-style=glass] #ghost { transition: background-color .14s ease-out, color .14s ease-out, box-shadow .14s ease-out;
+  box-shadow: 0 2px 8px rgba(10,60,160,.22); }
+body[data-style=glass] #ghost.glassy { background-color: rgba(255,255,255,.42); color: var(--ico); box-shadow: inset 0 1px 0 rgba(255,255,255,.85), 0 1px 3px rgba(0,0,0,.06); }
+body[data-style=glass] #ghost.glassy.back { transition-duration: .32s; }
+body[data-style=glass] #chip .ci { box-shadow: 0 1px 4px rgba(10,60,160,.22); }
+body[data-style=glass] #res { border-radius: 24px; }
+body[data-style=glass] #hl { border-radius: 14px; box-shadow: inset 0 1px 0 rgba(255,255,255,.9), inset 0 0 0 1px rgba(255,255,255,.55), 0 2px 8px rgba(60,40,20,.07); }
+@media (prefers-color-scheme: dark) {
+  body[data-style=glass] #hl { box-shadow: inset 0 1px 0 rgba(255,255,255,.2), inset 0 0 0 1px rgba(255,255,255,.08), 0 2px 8px rgba(0,0,0,.2); }
+}
+body[data-style=glass] .title { font-weight: 450; }
+body[data-style=glass] .title b.m { font-weight: 700; }
+body[data-style=glass] .num { font-size: 10.5px; min-width: 0; padding: 1px 6px; border-radius: 5px; background: var(--kbd); }
+body[data-style=glass] .num:empty { display: none; }
+body[data-style=glass] #foot { border-top-color: rgba(255,255,255,.5); }
+@media (prefers-color-scheme: dark) { body[data-style=glass] #foot { border-top-color: rgba(255,255,255,.08); } }
 body[data-style=glass] .title, body[data-style=glass] #q, body[data-style=glass] #chip-lbl { text-shadow: 0 0 10px rgba(255,255,255,var(--gts)), 0 0 2px rgba(255,255,255,var(--gts)); }
 @media (prefers-color-scheme: dark) {
   body[data-style=glass] .title, body[data-style=glass] .sub, body[data-style=glass] #q, body[data-style=glass] #chip-lbl { text-shadow: 0 1px 3px rgba(0,0,0,var(--gts)); }
 }
-body[data-style=glass] .cat:hover { animation: wobble .55s; }
-body[data-style=glass] #hl { border-radius: 16px; }
-@keyframes wobble { 0%, 100% { transform: rotate(0) } 20% { transform: rotate(calc(-1 * var(--wob))) scale(1.06) } 45% { transform: rotate(calc(.75 * var(--wob))) } 70% { transform: rotate(calc(-.4 * var(--wob))) } }
+
+/* Keterangan tombol kategori (Liquid Glass): muncul di bawah tombol setelah kursor diam. */
+#tip { position: absolute; top: 61px; left: 0; z-index: 8; display: none; align-items: center; gap: 3px; padding: 5px 8px 5px 10px; border-radius: 9px;
+  background: rgba(38, 39, 43, .94); color: #fff; font-size: 12.5px; font-weight: 600; white-space: nowrap; pointer-events: none;
+  box-shadow: 0 4px 14px rgba(0,0,0,.18), inset 0 0 0 .5px rgba(255,255,255,.14); text-shadow: none; }
+#tip .lb { margin-right: 5px; }
+#tip .pl { color: rgba(255,255,255,.55); font-size: 11px; font-weight: 500; }
+#tip kbd { background: rgba(255,255,255,.17); color: #f2f2f4; font-weight: 600; margin: 0; }
 
 /* ---------------------------------------------------------------- Aurora Kilat (selalu gelap) */
 body[data-style=aurora] { --bg: rgba(11,13,28,.96); --fg: #eef1ff; --muted: #8f97c4; --line: rgba(140,150,255,.16); --sel: linear-gradient(90deg, rgba(0,229,255,.22), rgba(124,77,255,.28));
