@@ -16,7 +16,7 @@ describe('progres indeks ulang', () => {
     expect(estimate({ count: 50, root: 0, roots: 0, dir: '' }, 0).pct).toBeNull();
   });
   it('teks: persen, jumlah, folder yang dipotong dari kiri', () => {
-    expect(shortDir('C:\\Users\\nama\\Documents\\Kuliah\\Semester 5\\Statistika', 30)).toBe('…\\Semester 5\\Statistika');
+    expect(shortDir('C:\\Users\\nama\\Documents\\Kuliah\\Semester 5\\Statistika', 26)).toBe('…\\Semester 5\\Statistika');
     expect(progressText({ count: 12340, pct: 42, dir: 'C:\\Users\\nama\\Documents', root: 1, roots: 7 })).toBe('Mengindeks 42% · 12.340 item · C:\\Users\\nama\\Documents');
     expect(progressText(null)).toBe('Mengindeks…');
   });
