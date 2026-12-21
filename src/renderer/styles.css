@@ -254,3 +254,46 @@ body.no-anim *, body.no-anim *::before, body.no-anim *::after { transition: none
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* ---------------------------------------------------------------- Inspeksi cepat (Shift+Enter)
+   Menu & dialog memakai variabel gaya yang aktif; latar dibuat pekat supaya tetap terbaca di atas kaca. */
+.insp { position: absolute; width: 300px; max-width: calc(100% - 16px); padding: 6px; border-radius: 16px; z-index: 20;
+  background: var(--menu-bg, var(--bg)); animation: kpop .16s cubic-bezier(.2,.9,.3,1.1); transform-origin: top right; }
+.insp .ih { font-weight: 650; padding: 6px 10px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.insp dl { margin: 0; padding: 2px 10px 6px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 10px; font-size: 12px; color: var(--muted); }
+.insp dt { white-space: nowrap; }
+.insp dd { margin: 0; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.insp dd.loc { direction: rtl; text-align: left; }
+.insp hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
+.insp .ii { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 36px; padding: 0 10px;
+  border: 0; border-radius: 10px; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.insp .ii.on { background: var(--sel); color: var(--sel-fg); }
+.insp .ii.danger { color: var(--danger); }
+.insp .ii:disabled { opacity: .5; cursor: default; }
+.insp .il small { display: block; font-size: 11px; color: var(--muted); }
+.insp .ik { flex: none; font-size: 11px; color: var(--muted); }
+.kscrim { inset: 0 -4px; z-index: 30; display: grid; place-items: start center; padding-top: 70px; border-radius: 22px;
+  background: transparent !important; box-shadow: none; border: 0; }
+body.confirming #top, body.confirming #res { opacity: .45; transition: opacity .12s; }
+body.confirming .insp { visibility: hidden; }
+.kdlg { width: min(420px, calc(100% - 32px)); padding: 20px; border-radius: 18px; background: var(--menu-bg, var(--bg)); color: var(--fg);
+  box-shadow: var(--shadow); border: var(--border); animation: kpop .18s cubic-bezier(.2,.9,.3,1.1); }
+.kdlg h2 { margin: 0 0 6px; font-size: 17px; }
+.kdlg p { margin: 0; font-size: 13px; color: var(--muted); }
+.kfile { margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--kbd); }
+.kfile .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kfile .s { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kfile .s.loc { direction: rtl; text-align: left; }
+.kbtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.kbtns button { font: inherit; min-height: 34px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: none; color: var(--fg); cursor: pointer; }
+.kbtns button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kbtns button.danger { background: var(--danger); border-color: transparent; color: #fff; }
+#foot .notice { color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
+#foot .undo { font: inherit; font-size: 11.5px; border: 0; border-radius: 8px; padding: 2px 8px; background: var(--accent); color: #fff; cursor: pointer; flex: none; }
+#foot .undo kbd { background: rgba(255,255,255,.22); color: #fff; }
+@keyframes kpop { from { opacity: 0; transform: scale(.95); } }
+@keyframes kfade { from { opacity: 0; } }
+body.no-anim .insp, body.no-anim .kdlg, body.no-anim .kscrim { animation: none; }
+body[data-style=glass] { --menu-bg: rgba(250, 250, 252, .94); }
+@media (prefers-color-scheme: dark) { body[data-style=glass] { --menu-bg: rgba(30, 32, 40, .95); } }
+body[data-style=glass] .insp::after, body[data-style=glass] .kscrim::after { display: none; }

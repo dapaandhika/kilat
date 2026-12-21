@@ -88,8 +88,171 @@ public static class KilatHelper
             case "paste": return Paste(new IntPtr(ParseLong(arg))) ? "true" : "false";
             case "procs": return Processes();
             case "clipok": return ClipboardAllowed() ? "true" : "false";
+            case "props": return Properties(arg) ? "true" : "false";
+            case "drive": return Str(DriveKind(arg));
+            case "ver": return FileVersion(arg);
+            case "uninst": return FindUninstaller(arg);
+            case "uninstrun": return RunUninstaller(arg) ? "true" : "false";
+            case "untrash": return Untrash(arg) ? "true" : "false";
             default: throw new ArgumentException("op tidak dikenal: " + op);
         }
+    }
+
+    // ------------------------------------------------------------ inspeksi cepat (0.4)
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct SHELLEXECUTEINFO
+    {
+        public int cbSize; public uint fMask; public IntPtr hwnd;
+        [MarshalAs(UnmanagedType.LPWStr)] public string lpVerb;
+        [MarshalAs(UnmanagedType.LPWStr)] public string lpFile;
+        [MarshalAs(UnmanagedType.LPWStr)] public string lpParameters;
+        [MarshalAs(UnmanagedType.LPWStr)] public string lpDirectory;
+        public int nShow; public IntPtr hInstApp; public IntPtr lpIDList;
+        [MarshalAs(UnmanagedType.LPWStr)] public string lpClass;
+        public IntPtr hkeyClass; public uint dwHotKey; public IntPtr hIcon; public IntPtr hProcess;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool ShellExecuteExW(ref SHELLEXECUTEINFO info);
+    const uint SEE_MASK_INVOKEIDLIST = 0x0C;
+
+    /** Dialog Properti bawaan Windows. Helper tetap hidup, jadi dialognya tidak ikut tertutup. */
+    static bool Properties(string path)
+    {
+        if (!File.Exists(path) && !Directory.Exists(path)) return false;
+        var info = new SHELLEXECUTEINFO();
+        info.cbSize = Marshal.SizeOf(info);
+        info.fMask = SEE_MASK_INVOKEIDLIST;
+        info.lpVerb = "properties";
+        info.lpFile = path;
+        info.nShow = 5;
+        return ShellExecuteExW(ref info);
+    }
+
+    /** Jenis drive: Fixed, Removable, Network, CDRom, ... Hanya Fixed yang pasti punya Recycle Bin. */
+    static string DriveKind(string path)
+    {
+        if (path.StartsWith("\\\\")) return "Network";
+        string root = Path.GetPathRoot(path);
+        if (string.IsNullOrEmpty(root)) return "Unknown";
+        return new DriveInfo(root).DriveType.ToString();
+    }
+
+    static string FileVersion(string path)
+    {
+        if (!File.Exists(path)) return "null";
+        var v = FileVersionInfo.GetVersionInfo(path);
+        return "{\"product\":" + Str(v.ProductName) + ",\"company\":" + Str(v.CompanyName) + ",\"version\":" + Str(v.ProductVersion ?? v.FileVersion) + "}";
+    }
+
+    static readonly string[] UninstallRoots = {
+        @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        @"HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+    };
+
+    static Microsoft.Win32.RegistryKey OpenKey(string full)
+    {
+        int i = full.IndexOf('\\');
+        string hive = full.Substring(0, i), sub = full.Substring(i + 1);
+        var root = hive == "HKEY_CURRENT_USER" ? Microsoft.Win32.Registry.CurrentUser : Microsoft.Win32.Registry.LocalMachine;
+        return root.OpenSubKey(sub);
+    }
+
+    static string Norm(string s) { return (s ?? "").Trim().Trim('"').TrimEnd('\\').ToLowerInvariant(); }
+
+    /**
+     * Cari entri "Aplikasi & fitur" untuk sebuah aplikasi. arg = "<path exe>|<nama>". Cocok bila DisplayIcon menunjuk
+     * exe yang sama, InstallLocation memuat exe, atau DisplayName sama persis. Mengembalikan {name, key} atau null.
+     */
+    static string FindUninstaller(string arg)
+    {
+        string[] p = arg.Split('|');
+        string exe = Norm(p[0]), name = p.Length > 1 ? p[1].Trim().ToLowerInvariant() : "";
+        string best = null, bestName = null; int bestScore = 0;
+        foreach (string rootPath in UninstallRoots)
+        {
+            using (var root = OpenKey(rootPath))
+            {
+                if (root == null) continue;
+                foreach (string sub in root.GetSubKeyNames())
+                {
+                    using (var k = root.OpenSubKey(sub))
+                    {
+                        if (k == null) continue;
+                        string dn = k.GetValue("DisplayName") as string;
+                        string us = k.GetValue("UninstallString") as string;
+                        if (string.IsNullOrEmpty(dn) || string.IsNullOrEmpty(us)) continue;
+                        if (k.GetValue("SystemComponent") is int && (int)k.GetValue("SystemComponent") == 1) continue;
+                        string icon = Norm((k.GetValue("DisplayIcon") as string ?? "").Split(',')[0]);
+                        string loc = Norm(k.GetValue("InstallLocation") as string);
+                        int score = 0;
+                        if (exe.Length > 0 && icon == exe) score = 3;
+                        else if (exe.Length > 0 && loc.Length > 3 && exe.StartsWith(loc + "\\")) score = 2;
+                        else if (name.Length > 0 && dn.Trim().ToLowerInvariant() == name) score = 1;
+                        if (score > bestScore) { bestScore = score; best = rootPath + "\\" + sub; bestName = dn; }
+                    }
+                }
+            }
+        }
+        return best == null ? "null" : "{\"name\":" + Str(bestName) + ",\"key\":" + Str(best) + "}";
+    }
+
+    /** Jalankan UninstallString milik entri registry (uninstaller resmi aplikasi itu sendiri, dengan konfirmasinya). */
+    static bool RunUninstaller(string key)
+    {
+        bool known = false;
+        foreach (string r in UninstallRoots) if (key.StartsWith(r + "\\") && key.IndexOf('\\', r.Length + 1) < 0) known = true;
+        if (!known) return false;
+        string cmd;
+        using (var k = OpenKey(key)) { if (k == null) return false; cmd = k.GetValue("UninstallString") as string; }
+        if (string.IsNullOrEmpty(cmd)) return false;
+        cmd = Environment.ExpandEnvironmentVariables(cmd.Trim());
+        string file, args;
+        if (cmd.StartsWith("\""))
+        {
+            int end = cmd.IndexOf('"', 1);
+            if (end < 0) return false;
+            file = cmd.Substring(1, end - 1); args = cmd.Substring(end + 1).Trim();
+        }
+        else
+        {
+            int exe = cmd.ToLowerInvariant().IndexOf(".exe");
+            if (exe < 0) return false;
+            file = cmd.Substring(0, exe + 4); args = cmd.Substring(exe + 4).Trim();
+        }
+        var psi = new ProcessStartInfo(file, args);
+        psi.UseShellExecute = true; // memunculkan UAC bila uninstaller memintanya
+        Process.Start(psi);
+        return true;
+    }
+
+    /** Kembalikan item terbaru di Recycle Bin yang lokasi aslinya = path. */
+    static bool Untrash(string path)
+    {
+        Type t = Type.GetTypeFromProgID("Shell.Application");
+        object shell = Activator.CreateInstance(t);
+        object bin = t.InvokeMember("NameSpace", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { 10 });
+        if (bin == null) return false;
+        Type bt = bin.GetType();
+        object items = bt.InvokeMember("Items", System.Reflection.BindingFlags.InvokeMethod, null, bin, null);
+        Type it = items.GetType();
+        int count = (int)it.InvokeMember("Count", System.Reflection.BindingFlags.GetProperty, null, items, null);
+        string dir = Norm(Path.GetDirectoryName(path)), name = Path.GetFileName(path).ToLowerInvariant();
+        for (int i = count - 1; i >= 0; i--)
+        {
+            object item = it.InvokeMember("Item", System.Reflection.BindingFlags.InvokeMethod, null, items, new object[] { i });
+            if (item == null) continue;
+            Type xt = item.GetType();
+            string n = ((string)xt.InvokeMember("Name", System.Reflection.BindingFlags.GetProperty, null, item, null) ?? "").ToLowerInvariant();
+            string orig = Norm((string)bt.InvokeMember("GetDetailsOf", System.Reflection.BindingFlags.InvokeMethod, null, bin, new object[] { item, 1 }));
+            // Explorer bisa menyembunyikan ekstensi pada Name.
+            bool nameOk = n == name || n == Path.GetFileNameWithoutExtension(name);
+            if (orig != dir || !nameOk) continue;
+            xt.InvokeMember("InvokeVerb", System.Reflection.BindingFlags.InvokeMethod, null, item, new object[] { "undelete" });
+            for (int w = 0; w < 20 && !File.Exists(path) && !Directory.Exists(path); w++) Thread.Sleep(50);
+            return File.Exists(path) || Directory.Exists(path);
+        }
+        return false;
     }
 
     static long ParseLong(string s) { long v; if (!long.TryParse(s.Trim(), out v)) throw new ArgumentException("angka tidak valid"); return v; }

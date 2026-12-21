@@ -26,6 +26,7 @@ import { openSettings, type SettingsHost } from './settings';
 import { detectInstall, isSafeToRemoveDir, powershellArgs, type InstallKind } from './uninstall';
 import uninstallScript from './win/uninstall.ps1';
 import { launcherBounds, resizeFrom, windowSize, PAD_X, PAD_TOP, type Rect } from './geometry';
+import { canInspect, inspectItem, INSPECT_OPS, revealPath, type InspectDeps, type InspectInfo, type InspectOp } from './inspect';
 import { FILTERS, type Filter, type Item, type ItemView, type Removable } from './types';
 
 /** Batas waktu mengambil potongan layar untuk Liquid Glass; lewat dari ini Kilat tampil dengan kaca pekat. */
@@ -337,6 +338,7 @@ function finishHide(): void {
   // Renderer mengosongkan diri selagi tersembunyi, jadi isi lama tidak sempat terlihat saat dibuka lagi.
   win?.webContents.send('hidden');
   known.clear();
+  inspected.clear();
 }
 
 function toggleWindow(): void {
@@ -594,6 +596,7 @@ function toView(it: Item): ItemView {
     canReveal: !!it.path,
     canCopy: !!it.path || it.category === 'calc' || a.type === 'copy' || a.type === 'paste',
     canDelete: !!it.removable,
+    canInspect: canInspect(it),
     hasIcon: !it.glyph && (!!it.iconPath || !!it.iconFile || it.category === 'file' || (it.category === 'app' && !!it.path)),
     glyph: it.glyph,
     verb: a.type === 'none' ? undefined : VERBS[a.type] ?? 'buka',
@@ -651,7 +654,102 @@ function removeEntry(r: Removable): boolean {
   return timers.cancel(r.id);
 }
 
+// ---------------------------------------------------------------- inspeksi cepat
+
+const inspectDeps: InspectDeps = {
+  stat: async p => { try { return await fs.promises.stat(p); } catch { return null; } },
+  countDir: async (p, max) => {
+    let n = 0;
+    try { const d = await fs.promises.opendir(p); for await (const _ of d) { if (++n >= max) { await d.close().catch(() => {}); break; } } } catch { /* akses ditolak */ }
+    return n;
+  },
+  shortcutTarget: p => { if (!IS_WIN) return null; try { return shell.readShortcutLink(p).target || null; } catch { return null; } },
+  driveKind: async p => (helper?.isReady ? await helper.request<string>('drive', p, 1500) : null),
+  version: async p => (helper?.isReady ? await helper.request<{ product?: string; company?: string; version?: string }>('ver', p, 1500) : null),
+  findUninstaller: async (exe, name) => (helper?.isReady ? await helper.request<{ name: string; key: string }>('uninst', `${exe}|${name}`, 4000) : null),
+};
+/** Hasil inspeksi terakhir per id: aksi memakai data ini, bukan apa pun dari renderer. */
+const inspected = new Map<string, { info: InspectInfo; uninstallKey: string | null }>();
+/** File yang baru dipindah ke Recycle Bin (untuk Urungkan). */
+let lastTrashed: { path: string; at: number } | null = null;
+
+async function runInspectOp(id: string, op: InspectOp): Promise<{ ok: boolean; error?: string; keepOpen?: boolean }> {
+  if (op === 'undo') {
+    const t = lastTrashed;
+    if (!t || Date.now() - t.at > 5 * 60_000) return { ok: false, error: 'tidak ada yang bisa diurungkan', keepOpen: true };
+    if (!helper?.isReady) return { ok: false, error: 'helper belum siap', keepOpen: true };
+    const ok = await helper.request<boolean>('untrash', t.path, 6000);
+    if (!ok) return { ok: false, error: 'tidak ketemu di Recycle Bin; pulihkan dari Recycle Bin', keepOpen: true };
+    lastTrashed = null;
+    const st = await inspectDeps.stat(t.path);
+    if (st) files.add({ name: path.basename(t.path), path: t.path, isDir: st.isDirectory(), mtime: st.mtimeMs });
+    if (st?.isDirectory()) void reindex(true); // isi folder ikut kembali
+    return { ok: true, keepOpen: true };
+  }
+  const rec = inspected.get(id);
+  if (!rec) return { ok: false, error: 'hasil sudah kedaluwarsa', keepOpen: true };
+  const { info } = rec;
+  switch (op) {
+    case 'reveal': {
+      const p = revealPath(info);
+      if (!p) return { ok: false, error: 'tidak ada lokasi', keepOpen: true };
+      shell.showItemInFolder(p);
+      return { ok: true };
+    }
+    case 'explorer-delete':
+      // Explorer terbuka dengan item tersorot; pengguna menekan Delete sendiri di sana.
+      if (!info.path || info.kind === 'app' || info.kind === 'store-app') return { ok: false, error: 'tidak ada lokasi', keepOpen: true };
+      shell.showItemInFolder(info.path);
+      return { ok: true };
+    case 'properties': {
+      const p = info.path;
+      if (!p || !info.canProps || !helper?.isReady) return { ok: false, error: 'Properti tidak tersedia', keepOpen: true };
+      hideWindow(true);
+      const ok = await helper.request<boolean>('props', p, 3000);
+      return ok ? { ok: true } : { ok: false, error: 'Properti gagal dibuka' };
+    }
+    case 'trash': {
+      if (info.kind !== 'file' && info.kind !== 'folder') return { ok: false, error: 'bukan file', keepOpen: true };
+      // Periksa ulang saat ini juga: drive bisa saja sudah dicabut sejak menu dibuka.
+      const drive = await inspectDeps.driveKind(info.path!);
+      if (drive !== 'Fixed') return { ok: false, error: 'drive ini tidak punya Recycle Bin; hapus lewat File Explorer', keepOpen: true };
+      try { await shell.trashItem(info.path!); } catch (e) { return { ok: false, error: `gagal: ${String((e as Error).message ?? e).slice(0, 120)}`, keepOpen: true }; }
+      lastTrashed = { path: info.path!, at: Date.now() };
+      files.remove(info.path!);
+      inspected.delete(id);
+      return { ok: true, keepOpen: true };
+    }
+    case 'uninstall': {
+      if (!info.uninstall) return { ok: false, error: 'bukan aplikasi', keepOpen: true };
+      if (rec.uninstallKey && helper?.isReady) {
+        hideWindow(true);
+        const ok = await helper.request<boolean>('uninstrun', rec.uninstallKey, 4000);
+        if (ok) return { ok: true };
+      }
+      hideWindow(true);
+      await shell.openExternal('ms-settings:appsfeatures');
+      return { ok: true };
+    }
+  }
+}
+
 function registerIpc(): void {
+  ipcMain.handle('inspect', async (e, id: unknown) => {
+    if (!trusted(e) || typeof id !== 'string') return null;
+    const item = known.get(id);
+    if (!item) return null;
+    const res = await inspectItem(item, inspectDeps);
+    if (!res) return null;
+    inspected.set(id, res);
+    return res.info;
+  });
+  ipcMain.handle('inspect-op', async (e, id: unknown, op: unknown) => {
+    if (!trusted(e) || typeof id !== 'string' || !INSPECT_OPS.includes(op as InspectOp)) return { ok: false, error: 'ditolak' };
+    const out = await runInspectOp(id, op as InspectOp);
+    if (out.ok && !out.keepOpen) hideWindow();
+    return out;
+  });
+
   ipcMain.handle('search', async (e, query: unknown, filter: unknown, seq: unknown) => {
     if (!trusted(e) || typeof query !== 'string' || typeof seq !== 'number') return { seq: 0, results: [] };
     const f: Filter = FILTERS.includes(filter as Filter) ? (filter as Filter) : 'all';

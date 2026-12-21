@@ -35,7 +35,7 @@ function mockLauncher() {
     ['🔥', 'Api', 'fire, panas, hot, keren'], ['🎉', 'Selamat', 'pesta, party, popper, tada'], ['👍', 'Jempol', 'setuju, bagus, like'],
     ['😂', 'Tertawa', 'nangis, joy, laugh, lol'], ['🙏', 'Terima', 'kasih, tolong, doa, please'],
   ].map(([g, t, s], i) => ({ id: `emoji:${i}`, category: 'emoji', title: t, subtitle: s, glyph: g, canCopy: true, verb: 'tempel' }));
-  const norm = r => ({ confirm: false, canReveal: false, canCopy: false, canDelete: false, hasIcon: false, ...r });
+  const norm = r => ({ confirm: false, canReveal: false, canCopy: false, canDelete: false, hasIcon: false, canInspect: r.category === 'app' || r.category === 'file', ...r });
   let clips = CLIPS.slice();
   window.__calls = [];
   // Hitung requestAnimationFrame untuk memastikan loop animasi berhenti saat diam.
@@ -69,6 +69,14 @@ function mockLauncher() {
       return { ok: true };
     },
     async icon() { return null; },
+    async inspect(id) {
+      window.__calls.push(['inspect', id]);
+      if (id === 'file:1') return { kind: 'file', title: 'Chrome Notes.md', path: 'C:\\Users\\nama\\Documents\\Catatan\\Chrome Notes.md', size: 2048, mtime: Date.now(), ctime: Date.now(), trash: 'ok', canProps: true };
+      if (id === 'file:2') return { kind: 'file', title: 'Laporan Keuangan 2024.xlsx', path: '\\\\nas\\x.xlsx', size: 1887437, trash: 'no-recycle', canProps: true };
+      if (id === 'app:1') return { kind: 'app', title: 'Google Chrome', path: 'C:\\x.lnk', target: 'C:\\Chrome\\chrome.exe', version: '131.0', company: 'Google LLC', uninstall: { via: 'uninstaller', name: 'Google Chrome' }, canProps: true };
+      return null;
+    },
+    async inspectOp(id, op) { window.__calls.push(['inspectOp', id, op]); return { ok: true, keepOpen: op === 'trash' || op === 'undo' }; },
     hide() { window.__calls.push(['hide']); },
     hidden() { window.__calls.push(['hidden']); },
     mouse(over) { window.__calls.push(['mouse', over]); },
@@ -933,8 +941,90 @@ async function windowGestures(browser) {
   await ctx.close();
 }
 
+/** 0.4: inspeksi cepat (Shift+Enter) untuk Aplikasi & File, dialog konfirmasi, Urungkan. */
+async function quickInspect(browser) {
+  const ctx = await browser.newContext({ viewport: { width: VW, height: VH } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  await page.addInitScript(mockLauncher);
+  await page.goto(launcherUrl);
+  await page.waitForSelector('#q');
+  await page.evaluate(() => window.__show({ animations: false }));
+  await page.keyboard.type('chrome');
+  await page.waitForFunction(() => document.querySelectorAll('.row').length === 4);
+  const ops = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'inspectOp').map(c => c.slice(1)));
+  const sel = () => page.$eval('.row.sel .title', e => e.textContent);
+  // Jendela (baris 2) tidak bisa diinspeksi: Shift+Enter tidak berbuat apa-apa.
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Shift+Enter');
+  await sleep(50);
+  assert.equal(await page.$('#insp'), null, 'kategori lain tidak punya inspeksi');
+  // File: menu berisi info + Recycle Bin + Explorer.
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await sel(), 'Chrome Notes.md');
+  assert.match(await page.$eval('#keys', e => e.textContent), /inspeksi/);
+  await page.keyboard.press('Shift+Enter');
+  await page.waitForSelector('#insp');
+  assert.deepEqual(await page.$$eval('#insp .ii', b => b.map(x => x.dataset.op)), ['reveal', 'properties', 'trash', 'explorer-delete']);
+  assert.match(await page.$eval('#insp dl', e => e.textContent), /Ukuran2 KB/);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'q');
+  await page.screenshot({ path: path.join(outDir, 'inspeksi-menu.png') });
+  // Delete → dialog; Batal terpilih lebih dulu, Enter = batal.
+  await page.keyboard.press('Delete');
+  await page.waitForSelector('.kdlg');
+  assert.match(await page.$eval('.kdlg h2', e => e.textContent), /Recycle Bin/);
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Batal');
+  await page.screenshot({ path: path.join(outDir, 'inspeksi-konfirmasi.png') });
+  await page.keyboard.press('Enter');
+  assert.equal(await page.$('.kdlg'), null);
+  assert.deepEqual(await ops(), [], 'Batal tidak menghapus');
+  // Pilih tombol merah dengan → lalu Enter.
+  await page.keyboard.press('Delete');
+  await page.waitForSelector('.kdlg');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('#foot .undo'));
+  assert.deepEqual(await ops(), [['file:1', 'trash']]);
+  assert.equal(await page.$('#insp'), null);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'q', 'fokus kembali ke kotak pencarian');
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => /Dikembalikan/.test(document.getElementById('keys').textContent));
+  assert.deepEqual((await ops()).at(-1), ['', 'undo']);
+  // Drive tanpa Recycle Bin: item dinonaktifkan, Explorer tetap bisa.
+  await page.waitForFunction(() => document.querySelectorAll('.row').length === 4);
+  await page.fill('#q', 'laporan');
+  await page.waitForFunction(() => document.querySelector('.row.sel .title')?.textContent?.startsWith('Laporan'));
+  await page.keyboard.press('ArrowRight'); // kursor di ujung teks → inspeksi
+  await page.waitForSelector('#insp');
+  assert.ok(await page.$eval('#insp .ii[data-op=trash]', b => b.disabled));
+  await page.keyboard.press('Delete');
+  await sleep(30);
+  assert.equal(await page.$('.kdlg'), null, 'Delete tidak membuka dialog untuk item yang dinonaktifkan');
+  await page.click('#insp .ii[data-op=explorer-delete]');
+  assert.deepEqual((await ops()).at(-1), ['file:2', 'explorer-delete']);
+  // Aplikasi: Copot → dialog uninstaller resmi.
+  await page.fill('#q', 'chrome');
+  await page.waitForFunction(() => document.querySelector('.row.sel .title')?.textContent === 'Google Chrome');
+  await page.keyboard.press('Shift+Enter');
+  await page.waitForSelector('#insp');
+  assert.deepEqual(await page.$$eval('#insp .ii', b => b.map(x => x.dataset.op)), ['reveal', 'properties', 'uninstall']);
+  await page.keyboard.press('Delete');
+  await page.waitForSelector('.kdlg');
+  assert.match(await page.$eval('.kdlg p', e => e.textContent), /uninstaller resmi “Google Chrome”/);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$('.kdlg'), null);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$('#insp'), null, 'Esc menutup menu, bukan Kilat');
+  assert.ok(!(await page.evaluate(() => window.__calls.some(c => c[0] === 'hide'))));
+  assert.deepEqual(errors, []);
+  console.log('  inspeksi cepat: ok');
+  await ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
+  await quickInspect(browser);
   await windowGestures(browser);
   await reducedMotion(browser);
   await layoutAndEdges(browser);

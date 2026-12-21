@@ -3,6 +3,7 @@ import type { Filter, ItemView } from '../main/types';
 import type { Category5, GlassTuning, Style } from '../main/config';
 import type { MotionPrefs } from '../main/motion';
 import type { IndexProgress } from '../main/indexer/progress';
+import type { InspectInfo, InspectOp } from '../main/inspect';
 
 export type ActivateMode = 'open' | 'reveal' | 'copy' | 'delete';
 export type { Category5, GlassTuning, Style };
@@ -21,6 +22,8 @@ export interface ShowOpts {
   snapshot: Snapshot | null;
 }
 
+export type { InspectInfo, InspectOp };
+
 export interface Layout { cardWidth: number; rows: number }
 /** Posisi jendela (pojok kiri atas, termasuk margin) relatif terhadap gambar layar; null = di luar gambar. */
 export type SnapOrigin = { x: number; y: number } | null;
@@ -30,6 +33,9 @@ export interface KilatApi {
   search(query: string, filter: Filter, seq: number): Promise<{ seq: number; results: ItemView[] }>;
   activate(id: string, mode: ActivateMode, confirmed: boolean): Promise<{ ok: boolean; error?: string; keepOpen?: boolean }>;
   icon(id: string): Promise<string | null>;
+  /** Inspeksi cepat (Shift+Enter) untuk item Aplikasi/File; null bila tidak bisa. */
+  inspect(id: string): Promise<InspectInfo | null>;
+  inspectOp(id: string, op: InspectOp): Promise<{ ok: boolean; error?: string; keepOpen?: boolean }>;
   hide(): void;
   /** Animasi menutup selesai; jendela boleh disembunyikan. */
   hidden(): void;
@@ -53,6 +59,8 @@ const api: KilatApi = {
   search: (query, filter, seq) => ipcRenderer.invoke('search', query, filter, seq),
   activate: (id, mode, confirmed) => ipcRenderer.invoke('activate', id, mode, confirmed),
   icon: id => ipcRenderer.invoke('icon', id),
+  inspect: id => ipcRenderer.invoke('inspect', id),
+  inspectOp: (id, op) => ipcRenderer.invoke('inspect-op', id, op),
   hide: () => ipcRenderer.send('hide'),
   hidden: () => ipcRenderer.send('hidden'),
   mouse: over => ipcRenderer.send('mouse', over),

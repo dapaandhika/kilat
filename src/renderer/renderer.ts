@@ -4,6 +4,7 @@ import { Spring, easeIn, easeOut, settleAll, setTimeScale, type Ease, type Sprin
 import { DEFAULT_MOTION, normalizeMotion, type MotionPrefs } from '../main/motion';
 import { TabChord, type ChordAction } from './chord';
 import { progressText } from '../main/indexer/progress';
+import { Inspector } from './inspect';
 
 declare global { interface Window { kilat: KilatApi } }
 
@@ -979,6 +980,7 @@ function hintEl(label: string, ...keys: string[]): HTMLElement {
 
 /** Baris bantuan menyesuaikan apa yang bisa dilakukan pada item terpilih. */
 function renderKeys(): void {
+  if (noticeUntil > Date.now()) return; // pesan singkat (mis. Urungkan) sedang tampil
   const r = results[selected];
   const hints: HTMLElement[] = [hintEl('pilih', '↑', '↓')];
   if (r) {
@@ -986,6 +988,7 @@ function renderKeys(): void {
     if (r.canReveal) hints.push(hintEl('lokasi', 'Ctrl', 'Enter'));
     if (r.canCopy && r.verb !== 'salin') hints.push(hintEl('salin', 'Ctrl', 'C'));
     if (r.canDelete) hints.push(hintEl('hapus', 'Ctrl', 'Del'));
+    if (r.canInspect) hints.push(hintEl('inspeksi', 'Shift', 'Enter'));
   }
   hints.push(hintEl('kategori', 'Tab'));
   keysEl.replaceChildren(...hints);
@@ -1111,6 +1114,14 @@ function makeRow(id: string): RowRec {
     if (selected !== rec.index) { selected = rec.index; armed = null; refreshSelection(true); }
   });
   li.addEventListener('click', () => { selected = rec.index; void activate('open'); });
+  // Klik kanan: inspeksi cepat (Aplikasi & File).
+  li.addEventListener('contextmenu', ev => {
+    ev.preventDefault();
+    const r = results[rec.index];
+    if (!r?.canInspect) return;
+    selected = rec.index; refreshSelection(false);
+    void inspector.open(r);
+  });
   return rec;
 }
 
@@ -1385,6 +1396,7 @@ async function runSearch(keepId?: string): Promise<void> {
   const out = await api.search(input.value, filter, mySeq);
   if (out.seq !== seq) return; // sudah ada ketikan yang lebih baru
   results = out.results;
+  inspector.close(); // posisi baris bisa berubah
   const kept = keepId ? results.findIndex(r => r.id === keepId) : -1;
   selected = kept >= 0 ? kept : Math.min(selected, Math.max(0, results.length - 1));
   armed = null;
@@ -1423,6 +1435,7 @@ function warn(r: ItemView): void {
 
 function move(delta: number): void {
   if (!results.length) return;
+  inspector.close();
   selected = (selected + delta + results.length) % results.length;
   armed = null;
   // Melompat dari ujung ke ujung tidak digeser (terlalu jauh), sisanya bergeser halus.
@@ -1431,7 +1444,67 @@ function move(delta: number): void {
 
 const chord = new TabChord();
 
+// ------------------------------------------------------------ inspeksi cepat (Shift+Enter) & pesan singkat
+
+/** Pesan singkat di footer menggantikan baris bantuan sampai waktu ini. */
+let noticeUntil = 0;
+let noticeUndo: (() => void) | null = null;
+let noticeTimer = 0;
+function notify(text: string, undo?: () => void): void {
+  window.clearTimeout(noticeTimer);
+  const span = document.createElement('span');
+  span.className = 'notice';
+  span.textContent = text;
+  const parts: HTMLElement[] = [span];
+  noticeUndo = undo ?? null;
+  if (undo) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'undo';
+    b.append('Urungkan ', ...kbd('Ctrl', 'Z'));
+    b.addEventListener('mousedown', ev => ev.preventDefault());
+    b.addEventListener('click', () => { const u = noticeUndo; clearNotice(); u?.(); });
+    parts.push(b);
+  }
+  keysEl.replaceChildren(...parts);
+  const dur = undo ? 10_000 : 4000;
+  noticeUntil = Date.now() + dur;
+  noticeTimer = window.setTimeout(clearNotice, dur);
+}
+function clearNotice(): void {
+  window.clearTimeout(noticeTimer);
+  noticeUntil = 0;
+  noticeUndo = null;
+  renderKeys();
+}
+
+const inspector = new Inspector({
+  api,
+  card,
+  rowTop: () => RES_TOP + LISTPAD + selected * ROW - scroller.scrollTop,
+  width: () => W,
+  refresh: () => void runSearch(),
+  notify,
+  focus: () => input.focus(),
+});
+
 window.addEventListener('keydown', e => {
+  if (inspector.key(e)) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && noticeUndo) {
+    e.preventDefault();
+    const u = noticeUndo;
+    clearNotice();
+    u();
+    return;
+  }
+  // Inspeksi cepat: Shift+Enter, atau → saat kursor di ujung teks.
+  const cur = results[selected];
+  if (cur?.canInspect && ((e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.altKey)
+    || (e.key === 'ArrowRight' && !e.shiftKey && input.selectionStart === input.value.length && input.selectionEnd === input.value.length))) {
+    e.preventDefault();
+    void inspector.open(cur);
+    return;
+  }
   // Tab, Shift+Tab, Tab+angka: lihat chord.ts.
   const ch = chord.keydown(e);
   if (ch.consume) { e.preventDefault(); if (ch.action) applyChord(ch.action); return; }
@@ -1667,6 +1740,8 @@ api.onAnimateOut(() => {
 
 api.onHidden(() => {
   endGesture();
+  inspector.close();
+  clearNotice();
   visible = false;
   closing = false;
   closeToken++;

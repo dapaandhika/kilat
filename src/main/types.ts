@@ -60,6 +60,8 @@ export interface ItemView {
   canReveal: boolean;
   canCopy: boolean;
   canDelete: boolean;
+  /** Shift+Enter membuka inspeksi cepat (Aplikasi & File). */
+  canInspect: boolean;
   hasIcon: boolean;
   glyph?: string;
   /** Teks petunjuk saat menunggu Enter kedua. */
