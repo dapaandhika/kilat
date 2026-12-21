@@ -10,7 +10,7 @@
     "build": "node esbuild.mjs",
     "start": "npm run build && electron .",
     "test": "vitest run",
-    "test:ui": "npm run build && node tests/ui/run-ui.cjs",
+    "test:ui": "npm run build && node tests/ui/run-ui.cjs && node tests/ui/shelf-ui.cjs",
     "test:e2e": "npm run build && node tests/e2e/run-electron.cjs",
     "test:uninstall": "node tests/uninstall/run-ps1.cjs",
     "dist": "npm run build && electron-builder --win",

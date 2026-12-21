@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:;" />
+  <title>Dynalit</title>
+  <link rel="stylesheet" href="shelf.css" />
+</head>
+<body>
+  <div id="island" role="region" aria-label="Dynalit: rak file sementara">
+    <div id="mini" aria-hidden="true">
+      <svg viewBox="0 0 24 24" class="bolt"><path d="M13 2.5 5 13.5h6l-1 8 8-11h-6z"/></svg>
+      <span id="mini-txt"></span>
+    </div>
+    <div id="full">
+      <header>
+        <b id="title">Dynalit</b>
+        <span id="count"></span>
+        <button id="all" type="button">Pilih semua</button>
+        <button id="clear" type="button" title="Kosongkan rak (file tidak dihapus)">Kosongkan</button>
+      </header>
+      <ul id="tray" aria-label="File di rak"></ul>
+      <p id="empty">Seret file atau folder ke sini untuk menyimpannya sementara.<br><small>Hanya tautan yang disimpan; file aslinya tidak dipindah.</small></p>
+      <footer id="acts">
+        <button data-act="move" type="button">Pindahkan ke…</button>
+        <button data-act="copy" type="button">Salin ke…</button>
+        <button data-act="reveal" type="button">Lokasi</button>
+        <button data-act="remove" type="button">Lepas dari rak</button>
+      </footer>
+      <div id="msg" role="status" aria-live="polite"></div>
+    </div>
+    <div id="drop" aria-hidden="true">Lepas untuk menyimpan</div>
+  </div>
+  <script src="shelf.js"></script>
+</body>
+</html>

@@ -76,6 +76,8 @@ export interface Features {
   kill: boolean;
   notes: boolean;
   timers: boolean;
+  /** Dynalit: rak file sementara di tengah atas layar. */
+  shelf: boolean;
 }
 
 export interface Config {
@@ -105,7 +107,7 @@ export interface Config {
 
 export const DEFAULT_FEATURES: Features = {
   clipboard: true, clipboardPersist: false, windows: true, shortcuts: true, currency: true,
-  emoji: true, kill: true, notes: true, timers: true,
+  emoji: true, kill: true, notes: true, timers: true, shelf: true,
 };
 
 export function defaultConfig(home: string): Config {

@@ -27,6 +27,8 @@ import { detectInstall, isSafeToRemoveDir, powershellArgs, type InstallKind } fr
 import uninstallScript from './win/uninstall.ps1';
 import { launcherBounds, resizeFrom, windowSize, PAD_X, PAD_TOP, type Rect } from './geometry';
 import { canInspect, inspectItem, INSPECT_OPS, revealPath, type InspectDeps, type InspectInfo, type InspectOp } from './inspect';
+import { ShelfStore } from './shelf';
+import { ShelfWindow, SHELF_NAME } from './shelf-window';
 import { FILTERS, type Filter, type Item, type ItemView, type Removable } from './types';
 
 /** Batas waktu mengambil potongan layar untuk Liquid Glass; lewat dari ini Kilat tampil dengan kaca pekat. */
@@ -68,6 +70,7 @@ let timers: TimerManager;
 let rates: RatesStore;
 let helper: WinHelper | null = null;
 let banner: Banner;
+let shelf: ShelfWindow | null = null;
 /** Item dari pencarian terakhir, dipakai saat renderer meminta aktivasi berdasarkan id. */
 const known = new Map<string, Item>();
 const iconCache = new Map<string, string | null>();
@@ -84,7 +87,7 @@ app.on('before-quit', () => { quitting = true; });
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   usage?.flush(); clips?.flush(); notes?.flush();
-  timers?.stopAll(); watcher?.stop(); helper?.stop();
+  timers?.stopAll(); watcher?.stop(); helper?.stop(); shelf?.destroy();
 });
 
 function init(): void {
@@ -105,6 +108,10 @@ function init(): void {
   files.replaceAll(loadCache(path.join(userData, 'index-cache.json')));
 
   createWindow();
+  const shelfStore = new ShelfStore(undefined, path.join(userData, 'shelf.json'));
+  shelfStore.load();
+  shelf = new ShelfWindow({ dist: DIST, enabled: () => config.features.shelf, animations: () => config.animations }, shelfStore);
+  shelf.sync();
   createTray();
   registerHotkey();
   registerIpc();
@@ -381,6 +388,7 @@ function trayMenu(): Menu {
       label: 'Gaya tampilan',
       submenu: STYLES.map(st => ({ label: STYLE_LABELS[st], type: 'radio' as const, checked: config.style === st, click: () => setStyle(st) })),
     },
+    { label: `Tampilkan ${SHELF_NAME}`, type: 'checkbox', checked: config.features.shelf, click: () => toggleShelfFeature() },
     { type: 'separator' },
     { label: 'Indeks ulang file', click: () => void reindex() },
     { label: 'Muat ulang konfigurasi', click: () => reloadConfig() },
@@ -388,6 +396,12 @@ function trayMenu(): Menu {
     { label: 'Copot Kilat…', click: () => void confirmUninstall() },
     { label: 'Keluar', click: () => app.quit() },
   ]);
+}
+
+function toggleShelfFeature(): void {
+  const next = { ...config, features: { ...config.features, shelf: !config.features.shelf } };
+  saveConfig(configFile, next);
+  applyConfig(next);
 }
 
 function refreshTrayMenu(): void { tray?.setContextMenu(trayMenu()); }
@@ -427,6 +441,7 @@ function applyConfig(next: Config, full = false): void {
   if (indexChanged || full) { watcher?.stop(); void reindex(true); }
   if (full) void refreshApps();
   if (next.features.currency) refreshRates();
+  if (prev.features.shelf !== next.features.shelf || prev.animations !== next.animations) shelf?.sync();
   refreshTrayMenu();
 }
 
