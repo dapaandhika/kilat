@@ -1,4 +1,4 @@
-# Kilat ⚡
+# Kilat ⚡(under development)
 
 Pencari dan peluncur ala Spotlight untuk Windows. Cukup pakai keyboard: tekan **Alt+Space**, ketik, lalu tekan **Enter**.
 
