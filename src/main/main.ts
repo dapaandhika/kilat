@@ -8,7 +8,7 @@ import {
   app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen, shell, Tray,
   type Display, type IpcMainEvent, type IpcMainInvokeEvent, type Rectangle,
 } from 'electron';
-import { loadConfig, saveConfig, STYLE_LABELS, STYLES, type Config, type Style } from './config';
+import { DEFAULT_WINDOW, loadConfig, saveConfig, STYLE_LABELS, STYLES, type Config, type Style } from './config';
 import { parseQuery, search } from './search';
 import { UsageStore } from './usage';
 import { FileIndex, loadCache, saveCache } from './indexer/file-index';
@@ -24,14 +24,9 @@ import { Banner } from './banner';
 import { openSettings, type SettingsHost } from './settings';
 import { detectInstall, isSafeToRemoveDir, powershellArgs, type InstallKind } from './uninstall';
 import uninstallScript from './win/uninstall.ps1';
+import { launcherBounds, resizeFrom, windowSize, PAD_X, PAD_TOP, type Rect } from './geometry';
 import { FILTERS, type Filter, type Item, type ItemView, type Removable } from './types';
 
-/** Lebar kartu; jendela lebih besar karena ada margin transparan tempat bayangan memudar (lihat body di styles.css). */
-const CARD_WIDTH = 680;
-const PAD_X = 40;
-const PAD_TOP = 24;
-const WIDTH = CARD_WIDTH + 2 * PAD_X;
-const MAX_HEIGHT = 660;
 /** Batas waktu mengambil potongan layar untuk Liquid Glass; lewat dari ini Kilat tampil dengan kaca pekat. */
 const SNAPSHOT_TIMEOUT_MS = 600;
 const IS_WIN = process.platform === 'win32';
@@ -127,8 +122,9 @@ function clipFile(): string | null {
 // ---------------------------------------------------------------- jendela peluncur
 
 function createWindow(): void {
+  const size = windowSize(config.window);
   win = new BrowserWindow({
-    width: WIDTH, height: MAX_HEIGHT, show: false, frame: false, transparent: true, resizable: false,
+    width: size.width, height: size.height, show: false, frame: false, transparent: true, resizable: false,
     movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true,
     alwaysOnTop: true, hasShadow: false, backgroundColor: '#00000000',
     webPreferences: {
@@ -143,7 +139,7 @@ function createWindow(): void {
   // Tidak ada navigasi atau jendela baru dari renderer.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
-  win.on('blur', () => hideWindow());
+  win.on('blur', () => { stopGesture(); hideWindow(); });
   // Jendela hanya disembunyikan, tidak pernah ditutup, kecuali saat keluar dari aplikasi.
   win.on('close', e => { if (!quitting) { e.preventDefault(); hideWindow(true); } });
   // Bila renderer crash, muat ulang agar hotkey tetap berguna.
@@ -163,16 +159,16 @@ async function showWindow(): Promise<void> {
   }
   if (win.isVisible()) { win.focus(); return; }
   if (helper?.isReady) prevHwnd = (await helper.request<number>('fg', '', 80)) ?? 0;
-  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-  const wa = display.workArea;
-  const y = Math.round(wa.y + wa.height * 0.18) - PAD_TOP;
-  const bounds = {
-    x: Math.round(wa.x + (wa.width - CARD_WIDTH) / 2) - PAD_X, y,
-    width: WIDTH, height: Math.max(200, Math.min(MAX_HEIGHT, wa.y + wa.height - y)),
-  };
+  const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const displays = screen.getAllDisplays();
+  const placed = launcherBounds(config.window, displays.map(d => d.workArea), cursorDisplay.workArea);
+  const display = displays.find(d => sameRect(d.workArea, placed.area)) ?? cursorDisplay;
+  const bounds = placed.bounds;
+  layoutNow = { cardWidth: placed.cardWidth, rows: config.window.rows };
   win.setBounds(bounds);
-  // Liquid Glass: ambil potongan layar di belakang jendela dulu, baru tampil (screenshot tetap normal).
-  const snapshot = config.style === 'glass' ? await captureBehind(bounds, display) : null;
+  // Liquid Glass: ambil gambar layar dulu, baru tampil (screenshot tetap normal).
+  const snapshot = config.style === 'glass' ? await captureDisplay(display) : null;
+  snapDisplay = snapshot ? display : null;
   if (!win || win.isVisible()) return;
   // Area transparan di sekitar kartu meneruskan klik ke jendela di belakangnya (Windows/macOS).
   if (process.platform !== 'linux') win.setIgnoreMouseEvents(true, { forward: true });
@@ -184,9 +180,30 @@ async function showWindow(): Promise<void> {
   refreshRates();
 }
 
+function sameRect(a: Rect, b: Rect): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+/** Ukuran kartu yang sedang dipakai (bisa lebih sempit dari config bila layarnya kecil). */
+let layoutNow = { cardWidth: 680, rows: 9 };
+/** Layar tempat gambar kaca diambil; posisi jendela dikirim relatif terhadapnya. */
+let snapDisplay: Display | null = null;
+
+/** Posisi jendela relatif terhadap gambar kaca; null bila jendela sudah pindah ke layar lain. */
+function snapOrigin(): { x: number; y: number } | null {
+  if (!win || !snapDisplay) return null;
+  const b = win.getBounds(), d = snapDisplay.bounds;
+  const cx = b.x + b.width / 2, cy = b.y + PAD_TOP + 28;
+  if (cx < d.x || cx >= d.x + d.width || cy < d.y || cy >= d.y + d.height) return null;
+  return { x: b.x - d.x, y: b.y - d.y };
+}
+
 function showOpts(snapshot: string | null) {
+  const d = snapDisplay?.bounds;
   return {
-    animations: config.animations, style: config.style, order: config.categoryOrder, glass: config.glass, motion: config.motion, snapshot,
+    animations: config.animations, style: config.style, order: config.categoryOrder, glass: config.glass, motion: config.motion,
+    layout: layoutNow,
+    snapshot: snapshot && d ? { url: snapshot, width: d.width, height: d.height, origin: snapOrigin() } : null,
   };
 }
 
@@ -197,27 +214,103 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
   });
 }
 
-/** Potongan layar seukuran jendela (JPEG data URL) untuk kaca; null bila gagal atau terlalu lama. */
-async function captureBehind(bounds: Rectangle, display: Display): Promise<string | null> {
+/**
+ * Gambar seluruh layar (JPEG data URL) untuk kaca, dalam ukuran DIP layar itu. Satu layar penuh, bukan
+ * hanya area jendela, supaya kaca tetap benar saat jendela diseret. Null bila gagal atau terlalu lama.
+ */
+async function captureDisplay(display: Display): Promise<string | null> {
   try {
-    // Ukuran DIP sudah cukup: gambar ini akan diburamkan.
     const sources = await withTimeout(desktopCapturer.getSources({ types: ['screen'], thumbnailSize: display.size }), SNAPSHOT_TIMEOUT_MS);
     if (!sources?.length) return null;
     const src = sources.find(s => s.display_id === String(display.id)) ?? (sources.length === 1 ? sources[0] : undefined);
     if (!src || src.thumbnail.isEmpty()) return null;
-    const ts = src.thumbnail.getSize();
-    const kx = ts.width / display.bounds.width, ky = ts.height / display.bounds.height;
-    const x = Math.max(0, Math.round((bounds.x - display.bounds.x) * kx));
-    const y = Math.max(0, Math.round((bounds.y - display.bounds.y) * ky));
-    const width = Math.min(ts.width - x, Math.round(bounds.width * kx));
-    const height = Math.min(ts.height - y, Math.round(bounds.height * ky));
-    if (width < 8 || height < 8) return null;
-    // Bagian jendela yang keluar dari layar (tepi bawah) diisi warna dari tepi gambar oleh CSS (no-repeat).
-    return `data:image/jpeg;base64,${src.thumbnail.crop({ x, y, width, height }).toJPEG(80).toString('base64')}`;
+    const img = src.thumbnail.resize({ width: display.bounds.width, height: display.bounds.height });
+    return `data:image/jpeg;base64,${img.toJPEG(80).toString('base64')}`;
   } catch (e) {
-    console.warn('[kilat] potongan layar untuk kaca gagal', e);
+    console.warn('[kilat] gambar layar untuk kaca gagal', e);
     return null;
   }
+}
+
+// ---------------------------------------------------------------- seret & ubah ukuran
+
+/**
+ * Selama seretan, proses utama membaca posisi kursor sendiri (~60 Hz) dan menggeser jendela. Lebih mulus
+ * daripada mengandalkan event dari renderer, yang berhenti begitu kursor keluar dari kartu.
+ */
+let gesture: { kind: 'move' | 'resize'; cursor: Electron.Point; bounds: Rect; layout: typeof layoutNow; timer: NodeJS.Timeout } | null = null;
+
+function startGesture(kind: 'move' | 'resize'): void {
+  if (!win?.isVisible()) return;
+  stopGesture();
+  // Selama seretan seluruh jendela menerima mouse, supaya lepasnya tombol tetap sampai ke renderer.
+  if (process.platform !== 'linux') win.setIgnoreMouseEvents(false);
+  gesture = { kind, cursor: screen.getCursorScreenPoint(), bounds: win.getBounds(), layout: { ...layoutNow }, timer: setInterval(stepGesture, 16) };
+}
+
+function stepGesture(): void {
+  if (!gesture || !win) return;
+  const c = screen.getCursorScreenPoint();
+  const dx = c.x - gesture.cursor.x, dy = c.y - gesture.cursor.y;
+  if (gesture.kind === 'move') {
+    const b = gesture.bounds;
+    const area = screen.getDisplayNearestPoint(c).workArea;
+    // Minimal 120 px kartu tetap terlihat, supaya bisa diraih lagi.
+    const cardW = b.width - 2 * PAD_X;
+    const x = Math.max(area.x + 120 - cardW - PAD_X, Math.min(area.x + area.width - 120 - PAD_X, b.x + dx));
+    const y = Math.max(area.y - PAD_TOP, Math.min(area.y + area.height - PAD_TOP - 56, b.y + dy));
+    const cur = win.getBounds();
+    if (cur.x !== x || cur.y !== y) {
+      win.setBounds({ x, y, width: cur.width, height: cur.height });
+      win.webContents.send('moved', snapOrigin());
+    }
+  } else {
+    const area = screen.getDisplayMatching(gesture.bounds).workArea;
+    const maxW = area.x + area.width - (gesture.bounds.x + PAD_X);
+    const next = resizeFrom(gesture.layout, dx, dy, maxW);
+    if (next.cardWidth === layoutNow.cardWidth && next.rows === layoutNow.rows) return;
+    layoutNow = next;
+    const size = windowSize(next);
+    const b = win.getBounds();
+    win.setBounds({ x: b.x, y: b.y, width: size.width, height: Math.max(200, Math.min(size.height, area.y + area.height - b.y)) });
+    win.webContents.send('layout', layoutNow);
+  }
+}
+
+function stopGesture(save = false): void {
+  if (!gesture) return;
+  clearInterval(gesture.timer);
+  const { kind, bounds: before } = gesture;
+  gesture = null;
+  if (!save || !win) return;
+  const b = win.getBounds();
+  // Klik tanpa geser tidak boleh mengubah "tengah layar" menjadi posisi tetap.
+  if (sameRect(b, before)) return;
+  const next = kind === 'move'
+    ? { ...config.window, x: b.x + PAD_X, y: b.y + PAD_TOP }
+    : { ...config.window, cardWidth: layoutNow.cardWidth, rows: layoutNow.rows };
+  config = { ...config, window: next };
+  saveConfig(configFile, config);
+}
+
+/** Klik ganda: posisi kembali ke tengah (kapsul) atau ukuran kembali ke bawaan (pegangan). */
+function resetWindow(what: 'position' | 'size' | 'all'): void {
+  stopGesture();
+  const d = DEFAULT_WINDOW;
+  const w = config.window;
+  const next = {
+    cardWidth: what === 'position' ? w.cardWidth : d.cardWidth, rows: what === 'position' ? w.rows : d.rows,
+    x: what === 'size' ? w.x : null, y: what === 'size' ? w.y : null,
+  };
+  config = { ...config, window: next };
+  saveConfig(configFile, config);
+  if (!win?.isVisible()) return;
+  const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const placed = launcherBounds(next, screen.getAllDisplays().map(x => x.workArea), cursorDisplay.workArea);
+  layoutNow = { cardWidth: placed.cardWidth, rows: next.rows };
+  win.setBounds(placed.bounds);
+  win.webContents.send('layout', layoutNow);
+  win.webContents.send('moved', snapOrigin());
 }
 
 /** Tutup dengan animasi singkat; `immediate` melewati animasi. */
@@ -232,6 +325,7 @@ function hideWindow(immediate = false): void {
 }
 
 function finishHide(): void {
+  stopGesture(true);
   if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
   hiding = false;
   if (win?.isVisible()) win.hide();
@@ -601,6 +695,14 @@ function registerIpc(): void {
     if (!trusted(e) || !win || process.platform === 'linux') return;
     win.setIgnoreMouseEvents(over !== true, { forward: true });
   });
+  ipcMain.on('gesture', (e, kind: unknown, phase: unknown) => {
+    if (!trusted(e)) return;
+    if (phase === 'start' && (kind === 'move' || kind === 'resize')) startGesture(kind);
+    else if (phase === 'end') { stepGesture(); stopGesture(true); }
+  });
+  ipcMain.on('reset-window', (e, what: unknown) => {
+    if (trusted(e) && (what === 'position' || what === 'size')) resetWindow(what);
+  });
   ipcMain.on('hide', e => { if (trusted(e)) hideWindow(); });
   ipcMain.on('hidden', e => { if (trusted(e) && hiding) finishHide(); });
   ipcMain.on('open-settings', e => { if (trusted(e)) { hideWindow(true); showSettings(); } });
@@ -643,6 +745,7 @@ const settingsHost: SettingsHost = {
   },
   tryLauncher: () => void showWindow(),
   uninstall: parent => confirmUninstall(parent),
+  resetWindow: () => resetWindow('all'),
   version: app.getVersion(),
 };
 

@@ -40,8 +40,8 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 /* Margin transparan di sekeliling kartu: tempat bayangan memudar (lihat PAD di main.ts). */
 body { padding: 24px 40px 40px; }
 
-#card { position: relative; width: 680px; height: 100%; transform-origin: 50% 0; }
-#top { position: absolute; left: 0; top: 0; width: 680px; height: 56px; }
+#card { position: relative; width: var(--cw, 680px); height: 100%; transform-origin: 50% 0; }
+#top { position: absolute; left: 0; top: 0; width: var(--cw, 680px); height: 56px; }
 .surf { position: absolute; background: var(--bg); color: var(--fg); border: var(--border); box-shadow: var(--shadow); overflow: hidden; isolation: isolate; }
 
 /* Kaca: potongan layar di belakang Kilat (diambil sebelum jendela tampil), diburamkan. */
@@ -71,7 +71,7 @@ body { padding: 24px 40px 40px; }
 svg.ic { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Panel hasil: tinggi digerakkan spring; 0 = tersembunyi (tampilan awal kosong). */
-#res { left: 0; top: 68px; width: 680px; height: 0; border-radius: 22px; z-index: 2; opacity: 0; pointer-events: none; }
+#res { left: 0; top: 68px; width: var(--cw, 680px); height: 0; border-radius: 22px; z-index: 2; opacity: 0; pointer-events: none; }
 #scroller { position: relative; overflow: hidden auto; }
 #scroller::-webkit-scrollbar { width: 0; }
 #list { list-style: none; margin: 0; padding: 6px 0; position: relative; z-index: 1; }
@@ -103,9 +103,19 @@ svg.ic { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: roun
 #foot { position: absolute; left: 0; right: 0; bottom: 0; height: 34px; display: flex; align-items: center; gap: 4px 14px; padding: 0 16px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 #keys { display: flex; gap: 12px; overflow: hidden; }
 kbd { font: inherit; font-size: 10.5px; padding: 1px 5px; border-radius: 4px; background: var(--kbd); margin: 0 1px; }
-#status { margin-left: auto; }
+#status { margin-left: auto; margin-right: 10px; }
 
-#fx { position: absolute; left: 0; top: 0; width: 680px; height: 100%; pointer-events: none; z-index: 10; }
+/* Seret & ubah ukuran: kapsul (di luar teks) dan footer menggeser jendela; pegangan di pojok kanan bawah. */
+#bar, #foot { cursor: grab; }
+#q { cursor: text; }
+body.moving, body.moving * { cursor: grabbing !important; }
+body.sizing, body.sizing * { cursor: nwse-resize !important; }
+#grip { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; z-index: 3; opacity: .45;
+  background: linear-gradient(135deg, transparent 0 52%, var(--muted) 52% 58%, transparent 58% 70%, var(--muted) 70% 76%, transparent 76%);
+  border-bottom-right-radius: 22px; }
+#grip:hover, body.sizing #grip { opacity: .9; }
+
+#fx { position: absolute; left: 0; top: 0; width: var(--cw, 680px); height: 100%; pointer-events: none; z-index: 10; }
 .spark { position: absolute; left: 0; top: 0; width: 6px; height: 6px; border-radius: 50%; }
 
 /* ---------------------------------------------------------------- Klasik: memakai variabel bawaan di atas. */

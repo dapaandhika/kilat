@@ -32,6 +32,35 @@ export function validOrder(x: unknown): Category5[] | null {
   return set.size === DEFAULT_ORDER.length && DEFAULT_ORDER.every(c => set.has(c)) ? (x as Category5[]).slice() : null;
 }
 
+/** Ukuran & posisi peluncur (bisa diseret dan diubah ukurannya). */
+export interface WindowPrefs {
+  /** Lebar kartu (px DIP). */
+  cardWidth: number;
+  /** Jumlah baris hasil maksimal yang terlihat. */
+  rows: number;
+  /** Pojok kiri atas kartu di layar (DIP); null = tengah layar tempat kursor berada. */
+  x: number | null;
+  y: number | null;
+}
+export const WINDOW_LIMITS = { cardWidth: [560, 1200], rows: [4, 14] } as const;
+export const DEFAULT_WINDOW: Readonly<WindowPrefs> = Object.freeze({ cardWidth: 680, rows: 9, x: null, y: null });
+
+/** Nilai rusak/di luar rentang jatuh ke bawaan atau dibatasi; posisi harus berpasangan. */
+export function normalizeWindow(raw: unknown): WindowPrefs {
+  const u = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const out: WindowPrefs = { ...DEFAULT_WINDOW };
+  for (const k of ['cardWidth', 'rows'] as const) {
+    const v = u[k];
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      const [lo, hi] = WINDOW_LIMITS[k];
+      out[k] = Math.round(Math.max(lo, Math.min(hi, v)));
+    }
+  }
+  const ok = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 100_000;
+  if (ok(u.x) && ok(u.y)) { out.x = Math.round(u.x); out.y = Math.round(u.y); }
+  return out;
+}
+
 export interface Features {
   clipboard: boolean;
   /** Simpan riwayat clipboard ke disk (default: hanya di memori). */
@@ -64,6 +93,8 @@ export interface Config {
   glass: GlassTuning;
   /** Pengaturan → Animasi. */
   motion: MotionPrefs;
+  /** Ukuran & posisi peluncur. */
+  window: WindowPrefs;
   features: Features;
   webShortcuts: WebShortcut[];
 }
@@ -104,6 +135,7 @@ export function defaultConfig(home: string): Config {
     categoryOrder: DEFAULT_ORDER.slice(),
     glass: { ...DEFAULT_GLASS },
     motion: { ...DEFAULT_MOTION },
+    window: { ...DEFAULT_WINDOW },
     features: { ...DEFAULT_FEATURES },
     webShortcuts: DEFAULT_SHORTCUTS.map(s => ({ ...s })),
   };
@@ -117,7 +149,7 @@ export function mergeConfig(base: Config, user: unknown): Config {
   const u = user as Record<string, unknown>;
   const out: Config = {
     ...base, features: { ...base.features }, webShortcuts: base.webShortcuts.map(s => ({ ...s })),
-    categoryOrder: base.categoryOrder.slice(), glass: { ...base.glass }, motion: { ...base.motion },
+    categoryOrder: base.categoryOrder.slice(), glass: { ...base.glass }, motion: { ...base.motion }, window: { ...base.window },
   };
   if (isStr(u.hotkey) && u.hotkey.length <= 60) out.hotkey = u.hotkey;
   if (typeof u.fallbackHotkey === 'string' && u.fallbackHotkey.length <= 60) out.fallbackHotkey = u.fallbackHotkey; // '' = tanpa cadangan
@@ -155,6 +187,7 @@ export function mergeConfig(base: Config, user: unknown): Config {
     // Config 0.3.0: kekenyalan yang sengaja diubah pengguna ikut pindah; nilai bawaan lama (70) jadi 0.
     out.motion = normalizeMotion({ liquid: g.liquid }, base.motion);
   }
+  if (u.window && typeof u.window === 'object') out.window = normalizeWindow(u.window);
   if (u.features && typeof u.features === 'object') {
     const f = u.features as Record<string, unknown>;
     for (const k of Object.keys(out.features) as Array<keyof Features>) {

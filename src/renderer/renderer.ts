@@ -1,5 +1,5 @@
 import type { Filter, ItemView, Category } from '../main/types';
-import type { ActivateMode, Category5, GlassTuning, KilatApi, ShowOpts, Style } from '../preload/preload';
+import type { ActivateMode, Category5, GlassTuning, KilatApi, Layout, ShowOpts, Snapshot, Style } from '../preload/preload';
 import { Spring, easeIn, easeOut, settleAll, setTimeScale, type Ease, type SpringOpts } from './spring';
 import { DEFAULT_MOTION, normalizeMotion, type MotionPrefs } from '../main/motion';
 import { TabChord, type ChordAction } from './chord';
@@ -28,19 +28,20 @@ const foot = $('foot');
 const keysEl = $('keys');
 const statusEl = $('status');
 const fx = $('fx');
+const grip = $('grip');
 
 // ------------------------------------------------------------ tata letak (px)
 
-const W = 680;          // lebar kartu
+let W = 680;            // lebar kartu (bisa diubah dengan pegangan pojok; lihat setLayout)
 const BTN = 50;         // tombol kategori bulat
 const GAP = 10;         // jarak antar tombol
 const BARGAP = 12;      // jarak kapsul ↔ tombol pertama
-const BAR_ALL = W - (5 * BTN + 4 * GAP) - BARGAP;   // lebar kapsul di "Semua" (378)
+let BAR_ALL = W - (5 * BTN + 4 * GAP) - BARGAP;     // lebar kapsul di "Semua" (378 pada lebar bawaan)
 const BAR_MIN = 220;
 const ROW = 50;
 const LISTPAD = 6;      // padding atas/bawah daftar
 const RES_TOP = 68;     // panel hasil di bawah kapsul
-const MAX_ROWS = 9;
+let maxRows = 9;        // baris terlihat maksimal (Pengaturan ukuran)
 
 type Cat = Category5;
 const CATS: Record<Cat, { label: string; ph: string; color: string; sketch: string }> = {
@@ -861,7 +862,8 @@ function burstAt(el: HTMLElement, k = 1): void {
 const REFRACT = 1.08;
 function placeGlass(el: HTMLElement, gbg: HTMLElement, dx = 0, w = el.offsetWidth, h = el.offsetHeight): void {
   const o = offsetIn(el, null);
-  const x = o.x + dx, y = o.y;
+  // Koordinat di gambar layar = posisi jendela di layar + posisi permukaan di jendela.
+  const x = winOff.x + o.x + dx, y = winOff.y + o.y;
   gbg.style.setProperty('--gx', `${x}px`);
   gbg.style.setProperty('--gy', `${y}px`);
   // Potongan layar diperbesar di sekitar pusat permukaan; hanya pinggirnya yang terlihat.
@@ -992,7 +994,7 @@ function renderKeys(): void {
 /** Tinggi maksimum daftar agar panel tidak melewati jendela. */
 function maxListHeight(): number {
   const room = window.innerHeight - 24 - RES_TOP - 2 * LISTPAD - 34 - 2 - 40;
-  return Math.max(ROW * 3, Math.min(ROW * MAX_ROWS, Math.floor(room / ROW) * ROW));
+  return Math.max(ROW * 3, Math.min(ROW * maxRows, Math.floor(room / ROW) * ROW));
 }
 
 /** Panel mengecil sedikit setelah baris keluar mulai memudar, supaya tepinya tidak memotong teks. */
@@ -1222,7 +1224,7 @@ scroller.appendChild(gone);
 function enterRowsGlass(fresh: RowRec[], opening: boolean, afterMove = false): void {
   if (!animating()) return;
   const L = LQ();
-  const n = Math.min(fresh.length, MAX_ROWS);
+  const n = Math.min(fresh.length, maxRows);
   if (opening) {
     const base = 110;
     const easing = springEasing(4.2, 0.95 - 0.35 * L);
@@ -1468,6 +1470,7 @@ input.addEventListener('input', () => {
 
 // Klik di area transparan (di luar kapsul, tombol, dan panel) diteruskan ke jendela di belakang Kilat.
 document.addEventListener('mousemove', e => {
+  if (gestureOn) return; // selama seretan jendela tetap menerima mouse (diatur proses utama)
   const over = !!(e.target as Element | null)?.closest?.('.surf');
   if (over !== mouseOver) { mouseOver = over; api.mouse(over); }
   if (style === 'aurora') {
@@ -1479,7 +1482,7 @@ document.addEventListener('mousemove', e => {
     }
   }
 });
-document.addEventListener('mouseleave', () => { if (mouseOver !== false) { mouseOver = false; api.mouse(false); } });
+document.addEventListener('mouseleave', () => { if (gestureOn) return; if (mouseOver !== false) { mouseOver = false; api.mouse(false); } });
 
 // ------------------------------------------------------------ siklus buka/tutup
 
@@ -1514,15 +1517,82 @@ function syncMotionClass(): void {
   body.classList.toggle('no-anim', !animating());
 }
 
-function setSnapshot(url: string | null): void {
-  hasSnap = !!url && style === 'glass';
+/** Posisi jendela di gambar layar kaca. */
+let winOff = { x: 0, y: 0 };
+
+function setSnapshot(snap: Snapshot | null): void {
+  hasSnap = !!snap?.url && !!snap.origin && style === 'glass';
   body.classList.toggle('snap', hasSnap);
-  if (hasSnap) {
-    body.style.setProperty('--snap', `url("${url}")`);
-    body.style.setProperty('--vw', `${window.innerWidth}px`);
-    body.style.setProperty('--vh', `${window.innerHeight}px`);
+  if (hasSnap && snap?.origin) {
+    winOff = { ...snap.origin };
+    body.style.setProperty('--snap', `url("${snap.url}")`);
+    body.style.setProperty('--vw', `${snap.width}px`);
+    body.style.setProperty('--vh', `${snap.height}px`);
   } else body.style.removeProperty('--snap');
 }
+
+// ------------------------------------------------------------ ukuran & posisi jendela
+
+/** Lebar kartu & jumlah baris; dipanggil saat dibuka dan selama pegangan pojok diseret. */
+function setLayout(l: Layout | undefined): void {
+  if (!l) return;
+  const w = Math.round(l.cardWidth), r = Math.round(l.rows);
+  if (!(w > 0) || !(r > 0) || (w === W && r === maxRows)) return;
+  W = w; maxRows = r;
+  BAR_ALL = W - (5 * BTN + 4 * GAP) - BARGAP;
+  body.style.setProperty('--cw', `${W}px`);
+  // Kapsul & tombol kategori mengikuti lebar baru seketika (tanpa animasi selagi diseret).
+  if (!barW.moving) barW.snap(filter === 'all' ? BAR_ALL : W);
+  else barW.to(filter === 'all' ? BAR_ALL : W);
+  for (const rec of cats.values()) applyCat(rec);
+  applyBar();
+  if (visible) layout();
+  placeAllGlass();
+}
+
+let gestureOn: 'move' | 'resize' | null = null;
+function beginGesture(kind: 'move' | 'resize', e: PointerEvent): void {
+  if (e.button !== 0) return;
+  e.preventDefault(); // fokus tetap di kotak pencarian
+  gestureOn = kind;
+  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  body.classList.add(kind === 'move' ? 'moving' : 'sizing');
+  hideTip(true);
+  api.gesture(kind, 'start');
+}
+function endGesture(): void {
+  if (!gestureOn) return;
+  body.classList.remove('moving', 'sizing');
+  gestureOn = null;
+  mouseOver = null; // kirim ulang status kursor pada gerakan berikutnya
+  api.gesture('move', 'end');
+}
+/** Kapsul diseret dari bagian mana pun selain teks; footer panel juga bisa jadi pegangan. */
+for (const el of [bar, foot]) {
+  el.addEventListener('pointerdown', e => {
+    if ((e.target as Element).closest('input, button, kbd')) return;
+    beginGesture('move', e);
+  });
+  el.addEventListener('dblclick', e => {
+    if ((e.target as Element).closest('input, button')) return;
+    api.resetWindow('position');
+  });
+}
+grip.addEventListener('pointerdown', e => { e.stopPropagation(); beginGesture('resize', e); });
+grip.addEventListener('dblclick', e => { e.stopPropagation(); api.resetWindow('size'); });
+for (const el of [bar, foot, grip]) {
+  el.addEventListener('pointerup', endGesture);
+  el.addEventListener('pointercancel', endGesture);
+  el.addEventListener('lostpointercapture', endGesture);
+}
+
+api.onLayout(l => setLayout(l));
+api.onMoved(o => {
+  if (!hasSnap) return;
+  if (!o) { setSnapshot(null); applyGlassVars(); return; } // pindah ke layar lain: kaca pekat
+  winOff = { ...o };
+  placeAllGlass();
+});
 
 api.onShow((opts: ShowOpts) => {
   animations = opts.animations !== false;
@@ -1534,6 +1604,7 @@ api.onShow((opts: ShowOpts) => {
   closing = false;
   if (!reopening) {
     applyAppearance(opts);
+    setLayout(opts.layout);
     setSnapshot(opts.snapshot ?? null);
     applyGlassVars();
     resetCats();
@@ -1593,6 +1664,7 @@ api.onAnimateOut(() => {
 });
 
 api.onHidden(() => {
+  endGesture();
   visible = false;
   closing = false;
   closeToken++;

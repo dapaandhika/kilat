@@ -14,9 +14,16 @@ export interface ShowOpts {
   glass: GlassTuning;
   /** Pengaturan → Animasi. */
   motion: MotionPrefs;
-  /** Gaya Liquid Glass: potongan layar di belakang jendela (JPEG data URL), diambil sebelum jendela tampil. */
-  snapshot: string | null;
+  /** Ukuran kartu saat ini. */
+  layout: Layout;
+  /** Gaya Liquid Glass: gambar layar tempat Kilat muncul, diambil sebelum jendela tampil. */
+  snapshot: Snapshot | null;
 }
+
+export interface Layout { cardWidth: number; rows: number }
+/** Posisi jendela (pojok kiri atas, termasuk margin) relatif terhadap gambar layar; null = di luar gambar. */
+export type SnapOrigin = { x: number; y: number } | null;
+export interface Snapshot { url: string; width: number; height: number; origin: SnapOrigin }
 
 export interface KilatApi {
   search(query: string, filter: Filter, seq: number): Promise<{ seq: number; results: ItemView[] }>;
@@ -28,6 +35,12 @@ export interface KilatApi {
   /** Kursor di atas kartu (true) atau di area transparan (false, klik diteruskan ke belakang). */
   mouse(over: boolean): void;
   openSettings(): void;
+  /** Seret kapsul (move) atau pegangan pojok (resize); proses utama mengikuti kursor sampai 'end'. */
+  gesture(kind: 'move' | 'resize', phase: 'start' | 'end'): void;
+  /** Klik ganda: kembalikan posisi atau ukuran ke bawaan. */
+  resetWindow(what: 'position' | 'size'): void;
+  onLayout(cb: (l: Layout) => void): void;
+  onMoved(cb: (o: SnapOrigin) => void): void;
   onShow(cb: (opts: ShowOpts) => void): void;
   onAnimateOut(cb: () => void): void;
   onHidden(cb: () => void): void;
@@ -43,6 +56,10 @@ const api: KilatApi = {
   hidden: () => ipcRenderer.send('hidden'),
   mouse: over => ipcRenderer.send('mouse', over),
   openSettings: () => ipcRenderer.send('open-settings'),
+  gesture: (kind, phase) => ipcRenderer.send('gesture', kind, phase),
+  resetWindow: what => ipcRenderer.send('reset-window', what),
+  onLayout: cb => { ipcRenderer.on('layout', (_e, l: Layout) => cb(l)); },
+  onMoved: cb => { ipcRenderer.on('moved', (_e, o: SnapOrigin) => cb(o)); },
   onShow: cb => { ipcRenderer.on('show', (_e, opts: ShowOpts) => cb(opts)); },
   onAnimateOut: cb => { ipcRenderer.on('animate-out', () => cb()); },
   onHidden: cb => { ipcRenderer.on('hidden', () => cb()); },

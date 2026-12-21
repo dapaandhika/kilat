@@ -15,6 +15,8 @@ export interface SettingsHost {
   ratesUpdated(): number | null;
   dataDir(): string;
   save(next: Config): { activeHotkey: string | null };
+  /** Kembalikan ukuran & posisi peluncur ke bawaan. */
+  resetWindow(): void;
   suspendHotkey(on: boolean): void;
   reindex(): void;
   clear(kind: 'clipboard' | 'notes' | 'usage'): void;
@@ -89,6 +91,8 @@ function registerIpc(host: SettingsHost): void {
     if (!ok(e)) return null;
     // Validasi ulang semuanya di proses utama: nilai yang tidak sah diganti nilai saat ini.
     const next = mergeConfig(host.getConfig(), incoming);
+    // Ukuran & posisi diatur dari peluncur sendiri; salinan di jendela Pengaturan bisa sudah usang.
+    next.window = { ...host.getConfig().window };
     const res = host.save(next);
     return { config: next, activeHotkey: res.activeHotkey };
   });
@@ -121,6 +125,7 @@ function registerIpc(host: SettingsHost): void {
       case 'refresh-rates': return host.refreshRates();
       case 'try-launcher': host.tryLauncher(); return true;
       case 'uninstall': return host.uninstall(win);
+      case 'reset-window': host.resetWindow(); return true;
       default: return null;
     }
   });

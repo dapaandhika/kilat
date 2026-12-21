@@ -73,6 +73,10 @@ function mockLauncher() {
     hidden() { window.__calls.push(['hidden']); },
     mouse(over) { window.__calls.push(['mouse', over]); },
     openSettings() { window.__calls.push(['openSettings']); },
+    gesture(kind, phase) { window.__calls.push(['gesture', kind, phase]); },
+    resetWindow(what) { window.__calls.push(['resetWindow', what]); },
+    onLayout(f) { window.__layout = f; },
+    onMoved(f) { window.__moved = f; },
     onShow(f) { cb.show = f; window.__show = (o = {}) => cb.show({ animations: true, style: 'klasik', order: ['app', 'file', 'window', 'clip', 'command'], glass: { transparency: 60 }, motion: { liquid: 0 }, snapshot: null, ...o }); },
     onAnimateOut(f) { window.__animateOut = f; },
     onHidden(f) { window.__hidden = f; },
@@ -857,8 +861,72 @@ async function reducedMotion(browser) {
   await ctx.close();
 }
 
+/** 0.4: seret kapsul/pegangan, ukuran kartu dari proses utama, kaca mengikuti posisi jendela. */
+async function windowGestures(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 980, height: 430 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  await page.addInitScript(mockLauncher);
+  await page.goto(launcherUrl);
+  await page.waitForSelector('#q');
+  await page.evaluate(() => window.__show({ animations: false, layout: { cardWidth: 900, rows: 5 } }));
+  await page.fill('#q', 'banyak');
+  await page.waitForFunction(() => document.querySelectorAll('.row').length === 9);
+  const w = await page.evaluate(() => ({
+    res: Math.round(document.getElementById('res').getBoundingClientRect().width),
+    bar: Math.round(document.getElementById('bar').getBoundingClientRect().width),
+    list: Math.round(document.getElementById('scroller').getBoundingClientRect().height),
+    lastCat: Math.round(document.querySelector('.cat:last-of-type').getBoundingClientRect().right),
+  }));
+  assert.equal(w.res, 900, 'panel selebar kartu baru');
+  assert.equal(w.bar, 900 - (5 * 50 + 4 * 10) - 12, 'kapsul "Semua" ikut melebar');
+  assert.equal(w.lastCat, PAD_X + 900, 'tombol kategori terakhir rata kanan kartu');
+  assert.equal(w.list, 5 * ROW + 2 * LISTPAD, 'daftar dibatasi 5 baris');
+  // Ukuran berubah selagi terbuka (pegangan diseret).
+  await page.evaluate(() => window.__layout({ cardWidth: 640, rows: 4 }));
+  assert.equal(await page.$eval('#res', e => Math.round(e.getBoundingClientRect().width)), 640);
+  assert.equal(await page.$eval('#scroller', e => Math.round(e.getBoundingClientRect().height)), 4 * ROW + 2 * LISTPAD);
+
+  const calls = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'gesture' || c[0] === 'resetWindow'));
+  const slot = await page.$('#slot');
+  const b = await slot.boundingBox();
+  await page.mouse.move(b.x + 10, b.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 60, b.y + 40);
+  await page.mouse.up();
+  assert.deepEqual(await calls(), [['gesture', 'move', 'start'], ['gesture', 'move', 'end']]);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'q', 'fokus tetap di kotak pencarian');
+  await page.click('#q');
+  assert.equal((await calls()).length, 2, 'klik di teks tidak menyeret');
+  const g = await (await page.$('#grip')).boundingBox();
+  await page.mouse.move(g.x + 9, g.y + 9);
+  await page.mouse.down();
+  await page.mouse.up();
+  assert.deepEqual((await calls()).slice(2), [['gesture', 'resize', 'start'], ['gesture', 'move', 'end']]);
+  await page.dblclick('#grip');
+  await page.mouse.dblclick(b.x + 10, b.y + 20);
+  const resets = (await calls()).filter(c => c[0] === 'resetWindow');
+  assert.deepEqual(resets, [['resetWindow', 'size'], ['resetWindow', 'position']]);
+
+  // Kaca: posisi gambar = posisi jendela di layar + posisi permukaan di jendela.
+  const px = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+  await page.evaluate(src => { window.__hidden(); window.__show({ style: 'glass', animations: false, snapshot: { url: src, width: 2000, height: 1200, origin: { x: 300, y: 100 } } }); }, px);
+  const gx = () => page.$eval('#bar .gbg', e => e.style.getPropertyValue('--gx'));
+  assert.ok(await page.evaluate(() => document.body.classList.contains('snap')));
+  assert.equal(await gx(), `${300 + PAD_X}px`);
+  await page.evaluate(() => window.__moved({ x: 500, y: 100 }));
+  assert.equal(await gx(), `${500 + PAD_X}px`, 'kaca mengikuti jendela yang digeser');
+  await page.evaluate(() => window.__moved(null));
+  assert.ok(!(await page.evaluate(() => document.body.classList.contains('snap'))), 'pindah layar: kaca pekat');
+  assert.deepEqual(errors, []);
+  console.log('  seret & ubah ukuran: ok');
+  await ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
+  await windowGestures(browser);
   await reducedMotion(browser);
   await layoutAndEdges(browser);
   await glassMotion(browser);
