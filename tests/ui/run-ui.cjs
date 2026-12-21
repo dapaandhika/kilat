@@ -106,7 +106,8 @@ function mockSettings() {
     theme: 'system', animations: true, style: 'klasik', categoryOrder: ['app', 'file', 'window', 'clip', 'command'], glass: { transparency: 60, effect: true, intensity: 60 },
     motion: { speed: 100, liquid: 0, appear: 'embun', catStagger: true, morph: 'luncur', rows: 'luncur', squish: false, stretch: true, tip: true, tipDelay: 650, close: 'kecil' },
     pasteOnEnter: true, baseCurrency: 'IDR',
-    features: { clipboard: true, clipboardPersist: false, windows: true, shortcuts: true, currency: true, emoji: true, kill: true, notes: true, timers: true },
+    features: { clipboard: true, clipboardPersist: false, windows: true, shortcuts: true, currency: true, emoji: true, kill: true, notes: true, timers: true, shelf: true },
+    window: { cardWidth: 680, rows: 9, x: null, y: null, anchor: 'default' },
     webShortcuts: shortcuts,
   };
   window.__saves = [];
@@ -515,6 +516,23 @@ async function settings(browser, scheme) {
   const lastSave = async () => (await saves()).pop();
   const ops = () => page.evaluate(() => window.__ops);
   const waitSave = async n => page.waitForFunction(k => window.__saves.length >= k, n);
+  // Ukuran & posisi: tidak dikirim sebelum diubah; slider & letak tersimpan; "Seretan saya" mati sebelum pernah menyeret.
+  {
+    const n0 = (await saves()).length;
+    assert.equal(await page.$eval('input[name=win-anchor][value=custom]', e => e.disabled), true);
+    await page.$eval('#win-width', e => { e.value = '880'; e.dispatchEvent(new Event('input')); });
+    await page.check('input[name=win-anchor][value=top]', { force: true });
+    await waitSave(n0 + 1);
+    await page.waitForFunction(() => window.__saves.at(-1)?.window?.anchor === 'top');
+    const w = (await lastSave()).window;
+    assert.equal(w.cardWidth, 880);
+    assert.equal(await page.$eval('#win-width-v', e => e.textContent), '880 px');
+    await page.click('#win-reset');
+    await page.waitForFunction(() => window.__saves.at(-1)?.window?.cardWidth === 680 && window.__saves.at(-1)?.window?.anchor === 'default');
+    await page.locator('#win-tune').screenshot({ path: path.join(outDir, `pengaturan-ukuran-${scheme}.png`) });
+    // Simpanan berikutnya (tanpa mengubah ukuran) tidak membawa window lagi.
+    await page.evaluate(() => { window.__saves.length = 0; });
+  }
 
   assert.equal(await page.$$eval('.root', r => r.length), 3);
   assert.equal(await page.$eval('[data-key="launchAtLogin"]', e => e.checked), true);
@@ -988,6 +1006,14 @@ async function quickInspect(browser) {
   assert.match(await page.$eval('#insp dl', e => e.textContent), /Ukuran2 KB/);
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'q');
   await page.screenshot({ path: path.join(outDir, 'inspeksi-menu.png') });
+  // Semua gaya: latar menu harus pekat (kaca bening membuat teks hasil tembus & bertumpuk).
+  for (const st of ['glass', 'klasik', 'terminal', 'sketsa']) {
+    await page.evaluate(s => { document.body.dataset.style = s; }, st);
+    const alpha = await page.$eval('#insp', e => { const c = getComputedStyle(e).backgroundColor; const m = c.match(/rgba?\(([^)]+)\)/); const p = m ? m[1].split(',').map(Number) : []; return p.length === 4 ? p[3] : (p.length === 3 ? 1 : 0); });
+    assert.ok(alpha >= 0.9, `menu inspeksi tembus pandang pada gaya ${st} (alpha ${alpha})`);
+    if (st === 'glass') await page.screenshot({ path: path.join(outDir, 'inspeksi-menu-kaca.png') });
+  }
+  await page.evaluate(() => { document.body.dataset.style = 'klasik'; });
   // Delete → dialog; Batal terpilih lebih dulu, Enter = batal.
   await page.keyboard.press('Delete');
   await page.waitForSelector('.kdlg');

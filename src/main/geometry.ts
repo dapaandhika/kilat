@@ -39,9 +39,16 @@ export function clampCard(area: Rect, cardWidth: number, x: number, y: number): 
 export function launcherBounds(p: WindowPrefs, areas: Rect[], cursorArea: Rect): { bounds: Rect; cardWidth: number; area: Rect } {
   let area = cursorArea;
   let x: number, y: number;
-  const saved = p.x !== null && p.y !== null ? areaAt(areas, p.x + p.cardWidth / 2, p.y + 28) : null;
-  if (saved && p.x !== null && p.y !== null) { area = saved; x = p.x; y = p.y; }
-  else { x = area.x + (area.width - p.cardWidth) / 2; y = area.y + area.height * 0.18; }
+  const custom = p.anchor === 'custom' && p.x !== null && p.y !== null;
+  const saved = custom ? areaAt(areas, p.x! + p.cardWidth / 2, p.y! + 28) : null;
+  if (saved) { area = saved; x = p.x!; y = p.y!; }
+  else {
+    x = area.x + (area.width - p.cardWidth) / 2;
+    const full = windowSize(p).height - PAD_TOP;
+    y = p.anchor === 'top' ? area.y + 24
+      : p.anchor === 'middle' ? area.y + Math.max(24, (area.height - full) / 2)
+      : area.y + area.height * 0.18;
+  }
   const c = clampCard(area, p.cardWidth, x, y);
   const size = windowSize({ cardWidth: c.cardWidth, rows: p.rows });
   const top = c.y - PAD_TOP;

@@ -24,9 +24,14 @@ function scheduleSave(): void {
   saveTimer = window.setTimeout(() => void save(), 250);
 }
 
+/** Ukuran/letak dikirim hanya bila diubah di sini, supaya tidak menimpa hasil seretan di peluncur. */
+let windowDirty = false;
+
 async function save(): Promise<void> {
   try {
-    const res = await api.save(cfg);
+    const payload = windowDirty ? cfg : { ...cfg, window: undefined };
+    windowDirty = false;
+    const res = await api.save(payload as Config);
     state.activeHotkey = res.activeHotkey;
     flash('Tersimpan ✓');
     renderHotkey();
@@ -198,6 +203,43 @@ const CAT_LABELS: Record<Cat, { name: string; hint: string }> = {
   clip: { name: 'Clipboard', hint: 'riwayat teks yang disalin' },
   command: { name: 'Perintah', hint: 'kunci, tidur, restart, matikan, …' },
 };
+
+const ANCHOR_HINT: Record<Config['window']['anchor'], string> = {
+  top: 'Menempel di atas layar tempat kursor berada.',
+  default: 'Sedikit di atas tengah layar tempat kursor berada.',
+  middle: 'Tepat di tengah layar tempat kursor berada.',
+  custom: 'Di tempat terakhir kamu menyeretnya.',
+};
+
+function bindWindow(): void {
+  const width = $<HTMLInputElement>('win-width'), rows = $<HTMLInputElement>('win-rows');
+  const radios = [...document.querySelectorAll<HTMLInputElement>('input[name=win-anchor]')];
+  const paint = () => {
+    const w = cfg.window;
+    width.value = String(w.cardWidth); $('win-width-v').textContent = `${w.cardWidth} px`;
+    rows.value = String(w.rows); $('win-rows-v').textContent = `${w.rows} baris`;
+    for (const r of radios) {
+      r.checked = r.value === w.anchor;
+      // "Seretan saya" baru ada setelah pernah menyeret Kilat.
+      if (r.value === 'custom') { r.disabled = w.x === null; r.parentElement!.title = w.x === null ? 'Seret Kilat dulu untuk menyimpan posisi' : ''; }
+    }
+    $('win-anchor-hint').textContent = ANCHOR_HINT[w.anchor];
+  };
+  const changed = () => { windowDirty = true; paint(); scheduleSave(); };
+  width.addEventListener('input', () => { cfg.window.cardWidth = Number(width.value) || cfg.window.cardWidth; changed(); });
+  rows.addEventListener('input', () => { cfg.window.rows = Number(rows.value) || cfg.window.rows; changed(); });
+  for (const r of radios) r.addEventListener('change', () => { if (r.checked) { cfg.window.anchor = r.value as Config['window']['anchor']; changed(); } });
+  $('win-reset').addEventListener('click', () => {
+    cfg.window = { ...cfg.window, cardWidth: state.defaults.window.cardWidth, rows: state.defaults.window.rows, anchor: 'default' };
+    changed();
+  });
+  $('win-try').addEventListener('click', async () => {
+    window.clearTimeout(saveTimer);
+    await save();
+    await api.action('try-launcher');
+  });
+  paint();
+}
 
 function bindGlass(): void {
   const pairs = [['transparency', 'glass-transparency'], ['intensity', 'glass-intensity']] as const;
@@ -536,6 +578,7 @@ async function start(): Promise<void> {
   $('data-dir').textContent = state.dataDir;
   bindInputs();
   bindHotkey();
+  bindWindow();
   bindGlass();
   bindMotion();
   bindOrder();

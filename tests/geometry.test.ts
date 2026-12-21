@@ -16,7 +16,7 @@ describe('ukuran & posisi peluncur', () => {
   });
 
   it('posisi tersimpan dipakai bila layarnya masih ada, meski kursor di layar lain', () => {
-    const p = { ...DEFAULT_WINDOW, x: 2100, y: 300 };
+    const p = { ...DEFAULT_WINDOW, x: 2100, y: 300, anchor: 'custom' as const };
     const { bounds, area } = launcherBounds(p, [main, second], main);
     expect(area).toEqual(second);
     expect(bounds.x + PAD_X).toBe(2100);
@@ -24,17 +24,27 @@ describe('ukuran & posisi peluncur', () => {
   });
 
   it('monitor kedua dicabut: kembali ke tengah layar kursor', () => {
-    const { bounds } = launcherBounds({ ...DEFAULT_WINDOW, x: 2100, y: 300 }, [main], main);
+    const { bounds } = launcherBounds({ ...DEFAULT_WINDOW, x: 2100, y: 300, anchor: 'custom' }, [main], main);
     expect(bounds.x + PAD_X).toBe(620);
   });
 
   it('kartu dijepit ke dalam layar dan tidak lebih lebar dari layar', () => {
     const small = { x: 0, y: 0, width: 600, height: 700 };
-    const { bounds, cardWidth } = launcherBounds({ ...DEFAULT_WINDOW, cardWidth: 900, x: 10, y: 690 }, [small], small);
+    const { bounds, cardWidth } = launcherBounds({ ...DEFAULT_WINDOW, cardWidth: 900, x: 10, y: 690, anchor: 'custom' }, [small], small);
     expect(cardWidth).toBe(600);
     expect(bounds.x + PAD_X).toBe(0);
     expect(bounds.y + PAD_TOP).toBeLessThanOrEqual(700 - 56);
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(700);
+  });
+
+  it('letak: atas, tengah, dan posisi seretan yang tersimpan tapi tidak dipilih', () => {
+    const top = launcherBounds({ ...DEFAULT_WINDOW, anchor: 'top' }, [main], main).bounds;
+    expect(top.y + PAD_TOP).toBe(24);
+    const mid = launcherBounds({ ...DEFAULT_WINDOW, anchor: 'middle' }, [main], main).bounds;
+    expect(mid.y + PAD_TOP).toBe(Math.round((1040 - (windowSize(DEFAULT_WINDOW).height - PAD_TOP)) / 2));
+    // x/y lama tetap disimpan, tapi tidak dipakai selama letak bukan "seretan saya".
+    const kept = launcherBounds({ ...DEFAULT_WINDOW, x: 100, y: 100, anchor: 'default' }, [main], main).bounds;
+    expect(kept.x + PAD_X).toBe(620);
   });
 
   it('pegangan: lebar per piksel, tinggi per baris, dalam batas', () => {
@@ -45,7 +55,10 @@ describe('ukuran & posisi peluncur', () => {
 
   it('config: nilai rusak jatuh ke bawaan, posisi harus berpasangan', () => {
     expect(normalizeWindow({ cardWidth: 'x', rows: 99, x: 5 })).toEqual({ ...DEFAULT_WINDOW, rows: 14 });
-    expect(normalizeWindow({ x: 12.4, y: -30 })).toEqual({ ...DEFAULT_WINDOW, x: 12, y: -30 });
+    expect(normalizeWindow({ x: 12.4, y: -30 })).toEqual({ ...DEFAULT_WINDOW, x: 12, y: -30, anchor: 'custom' });
+    expect(normalizeWindow({ x: 1, y: 2, anchor: 'top' }).anchor).toBe('top');
+    expect(normalizeWindow({ anchor: 'custom' }).anchor).toBe('default');
+    expect(normalizeWindow({ anchor: 'kiri' }).anchor).toBe('default');
     const cfg = mergeConfig(defaultConfig('/home/u'), { window: { cardWidth: 1000 } });
     expect(cfg.window).toEqual({ ...DEFAULT_WINDOW, cardWidth: 1000 });
     expect(mergeConfig(defaultConfig('/home/u'), {}).window).toEqual(DEFAULT_WINDOW);

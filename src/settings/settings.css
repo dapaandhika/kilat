@@ -75,6 +75,8 @@ input.switch:checked::after { transform: translateX(18px); }
 .seg span { display: block; padding: 5px 14px; border-radius: 7px; transition: background .15s, color .15s; }
 .seg input:checked + span { background: var(--accent); color: var(--accent-fg); }
 .seg input:focus-visible + span { outline: 2px solid var(--accent); }
+.seg input:disabled + span { opacity: .4; }
+.seg input:disabled { cursor: not-allowed; }
 
 /* hotkey */
 .hk-line { display: flex; gap: 8px; align-items: center; }

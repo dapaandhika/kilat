@@ -296,4 +296,10 @@ body.confirming .insp { visibility: hidden; }
 body.no-anim .insp, body.no-anim .kdlg, body.no-anim .kscrim { animation: none; }
 body[data-style=glass] { --menu-bg: rgba(250, 250, 252, .94); }
 @media (prefers-color-scheme: dark) { body[data-style=glass] { --menu-bg: rgba(30, 32, 40, .95); } }
-body[data-style=glass] .insp::after, body[data-style=glass] .kscrim::after { display: none; }
+/* Menu inspeksi juga .surf (untuk area klik), tapi tidak boleh ikut jadi kaca bening: tanpa latar pekat
+   teks baris hasil dan jendela di belakangnya ikut terlihat dan bertumpuk. */
+body[data-style] .insp.surf { background: var(--menu-bg, var(--bg)); }
+body[data-style] .insp.surf::before, body[data-style=glass] .insp::after, body[data-style=glass] .kscrim::after { display: none; }
+/* Sorotan putih tipis gaya kaca tidak terlihat di atas latar menu yang pekat. */
+body[data-style=glass] .insp .ii.on { background: rgba(10, 100, 255, .12); color: inherit; }
+@media (prefers-color-scheme: dark) { body[data-style=glass] .insp .ii.on { background: rgba(255, 255, 255, .12); } }

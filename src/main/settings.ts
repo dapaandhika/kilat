@@ -92,8 +92,11 @@ function registerIpc(host: SettingsHost): void {
     if (!ok(e)) return null;
     // Validasi ulang semuanya di proses utama: nilai yang tidak sah diganti nilai saat ini.
     const next = mergeConfig(host.getConfig(), incoming);
-    // Ukuran & posisi diatur dari peluncur sendiri; salinan di jendela Pengaturan bisa sudah usang.
-    next.window = { ...host.getConfig().window };
+    // Posisi seretan (x, y) hanya diubah oleh peluncur sendiri; salinan di jendela Pengaturan bisa sudah usang.
+    // Lebar, jumlah baris, dan letak (anchor) boleh diatur dari Pengaturan.
+    const cur = host.getConfig().window;
+    next.window = { ...next.window, x: cur.x, y: cur.y };
+    if (next.window.anchor === 'custom' && cur.x === null) next.window.anchor = cur.anchor;
     const res = host.save(next);
     return { config: next, activeHotkey: res.activeHotkey };
   });

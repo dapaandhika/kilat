@@ -306,7 +306,7 @@ function stopGesture(save = false): void {
   // Klik tanpa geser tidak boleh mengubah "tengah layar" menjadi posisi tetap.
   if (sameRect(b, before)) return;
   const next = kind === 'move'
-    ? { ...config.window, x: b.x + PAD_X, y: b.y + PAD_TOP }
+    ? { ...config.window, x: b.x + PAD_X, y: b.y + PAD_TOP, anchor: 'custom' as const }
     : { ...config.window, cardWidth: layoutNow.cardWidth, rows: layoutNow.rows };
   config = { ...config, window: next };
   saveConfig(configFile, config);
@@ -320,6 +320,7 @@ function resetWindow(what: 'position' | 'size' | 'all'): void {
   const next = {
     cardWidth: what === 'position' ? w.cardWidth : d.cardWidth, rows: what === 'position' ? w.rows : d.rows,
     x: what === 'size' ? w.x : null, y: what === 'size' ? w.y : null,
+    anchor: what === 'size' ? w.anchor : d.anchor,
   };
   config = { ...config, window: next };
   saveConfig(configFile, config);
@@ -663,6 +664,7 @@ async function runInternal(a: InternalAction): Promise<Outcome> {
       return timers.cancel(a.id) ? { ok: true } : { ok: false, error: 'timer sudah selesai' };
     case 'kilat':
       if (a.op === 'settings') { hideWindow(true); showSettings(); return { ok: true }; }
+      if (a.op === 'shelf') { toggleShelfFeature(); return { ok: true }; }
       if (a.op === 'uninstall') { hideWindow(true); setTimeout(() => void confirmUninstall(), 50); return { ok: true }; }
       void reindex(true);
       return { ok: true };

@@ -22,7 +22,7 @@ export type Action =
   /** Baris petunjuk tanpa aksi. */
   | { type: 'none' };
 
-export type KilatOp = 'settings' | 'reindex' | 'uninstall';
+export type KilatOp = 'settings' | 'reindex' | 'uninstall' | 'shelf';
 
 /** Data milik Kilat yang bisa dihapus dengan Ctrl+Delete. */
 export interface Removable { store: 'clip' | 'note' | 'timer'; id: string }

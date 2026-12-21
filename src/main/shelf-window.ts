@@ -52,7 +52,7 @@ export class ShelfWindow {
   private ensure(): BrowserWindow {
     if (this.win && !this.win.isDestroyed()) return this.win;
     const win = new BrowserWindow({
-      ...this.bounds(SMALL), show: false, frame: false, transparent: true, resizable: false, movable: false,
+      ...this.bounds(LARGE), show: false, frame: false, transparent: true, resizable: false, movable: false,
       minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true,
       // Tidak mencuri fokus dari aplikasi yang sedang dipakai (seperti Dynamic Island).
       focusable: false, alwaysOnTop: true, hasShadow: false, backgroundColor: '#00000000',
@@ -67,15 +67,26 @@ export class ShelfWindow {
     win.webContents.on('will-navigate', e => e.preventDefault());
     win.webContents.on('render-process-gone', () => { if (!win.isDestroyed()) win.reload(); });
     void win.loadFile(path.join(this.host.dist, 'shelf', 'shelf.html'));
-    win.once('ready-to-show', () => { win.showInactive(); this.push(); });
+    win.once('ready-to-show', () => { this.place(); win.showInactive(); this.push(); });
     win.on('closed', () => { if (this.win === win) this.win = null; });
     this.win = win;
     return win;
   }
 
+  /**
+   * Jendela selalu berukuran LARGE dan tidak pernah dipindah/diubah ukurannya: mengubah ukuran jendela transparan
+   * di Windows sempat menggambar satu frame dengan isi lama di posisi baru (kapsul terpotong/bergeser saat menutup).
+   * Area yang bisa digambar & diklik dibatasi lewat setShape: kotak kecil di tengah atas saat diam, penuh saat terbuka.
+   */
   private place(): void {
-    if (!this.win || this.win.isDestroyed()) return;
-    this.win.setBounds(this.bounds(this.expanded ? LARGE : SMALL));
+    const win = this.win;
+    if (!win || win.isDestroyed()) return;
+    const b = win.getBounds(), want = this.bounds(LARGE);
+    if (b.x !== want.x || b.y !== want.y || b.width !== want.width || b.height !== want.height) win.setBounds(want);
+    if (process.platform === 'darwin') return;
+    win.setShape(this.expanded
+      ? [{ x: 0, y: 0, width: LARGE.width, height: LARGE.height }]
+      : [{ x: Math.round((LARGE.width - SMALL.width) / 2), y: 0, width: SMALL.width, height: SMALL.height }]);
   }
 
   private push(): void {

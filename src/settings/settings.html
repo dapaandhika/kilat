@@ -102,6 +102,33 @@
         </div>
       </div>
 
+      <h2>Ukuran &amp; posisi</h2>
+      <div class="card" id="win-tune">
+        <div class="row">
+          <div class="lbl"><b>Lebar</b><small>Lebar kotak pencarian dan daftar hasil.</small></div>
+          <div class="ctl"><input id="win-width" type="range" min="560" max="1200" step="20" aria-label="Lebar Kilat" /><output id="win-width-v" for="win-width"></output></div>
+        </div>
+        <div class="row">
+          <div class="lbl"><b>Tinggi daftar</b><small>Jumlah baris hasil yang terlihat sebelum perlu digulir.</small></div>
+          <div class="ctl"><input id="win-rows" type="range" min="4" max="14" step="1" aria-label="Jumlah baris hasil" /><output id="win-rows-v" for="win-rows"></output></div>
+        </div>
+        <div class="row">
+          <div class="lbl"><b>Letak</b><small id="win-anchor-hint">Di layar tempat kursor berada.</small></div>
+          <div class="ctl">
+            <div class="seg" role="radiogroup" aria-label="Letak Kilat">
+              <label><input type="radio" name="win-anchor" value="top" /><span>Atas</span></label>
+              <label><input type="radio" name="win-anchor" value="default" /><span>Bawaan</span></label>
+              <label><input type="radio" name="win-anchor" value="middle" /><span>Tengah</span></label>
+              <label><input type="radio" name="win-anchor" value="custom" /><span>Seretan saya</span></label>
+            </div>
+          </div>
+        </div>
+        <div class="row foot">
+          <small class="muted">Bisa juga langsung di Kilat: seret kotak pencarian untuk memindahkan, tarik pojok kanan bawah untuk mengubah ukuran, klik ganda untuk mengembalikan.</small>
+          <div class="btns"><button id="win-try" type="button">Coba buka Kilat</button><button id="win-reset" type="button">Kembalikan bawaan</button></div>
+        </div>
+      </div>
+
       <h2>Urutan kategori</h2>
       <div class="card">
         <div class="row">

@@ -31,6 +31,8 @@ export const SYSTEM_COMMANDS: SystemCommand[] = [
     action: { type: 'kilat', op: 'settings' } },
   { id: 'kilat-reindex', title: 'Indeks ulang file', subtitle: 'Kilat memindai ulang folder yang diindeks', keywords: ['indeks ulang', 'reindex', 'index', 'pindai', 'scan', 'refresh'], confirm: false,
     action: { type: 'kilat', op: 'reindex' } },
+  { id: 'kilat-shelf', title: 'Dynalit: nyalakan / matikan', subtitle: 'Tampilkan atau sembunyikan rak file di atas layar', keywords: ['dynalit', 'rak', 'shelf', 'pulau', 'island', 'tray file', 'nyalakan dynalit', 'matikan dynalit'], confirm: false,
+    action: { type: 'kilat', op: 'shelf' } },
   { id: 'kilat-uninstall', title: 'Copot Kilat', subtitle: 'Hapus Kilat dari komputer ini', keywords: ['copot', 'copot kilat', 'uninstall', 'hapus kilat', 'remove kilat'], confirm: false,
     action: { type: 'kilat', op: 'uninstall' } },
   { id: 'taskmgr', title: 'Task Manager', subtitle: 'Pengelola tugas', keywords: ['task manager', 'taskmgr', 'proses', 'processes'], confirm: false,

@@ -42,12 +42,16 @@ export interface WindowPrefs {
   cardWidth: number;
   /** Jumlah baris hasil maksimal yang terlihat. */
   rows: number;
-  /** Pojok kiri atas kartu di layar (DIP); null = tengah layar tempat kursor berada. */
+  /** Pojok kiri atas kartu di layar (DIP), dari seretan terakhir; dipakai hanya bila anchor = 'custom'. */
   x: number | null;
   y: number | null;
+  /** Letak kartu: bawaan (sedikit di atas tengah), atas, tengah layar, atau posisi seretan pengguna. */
+  anchor: WindowAnchor;
 }
+export type WindowAnchor = 'default' | 'top' | 'middle' | 'custom';
+export const WINDOW_ANCHORS: readonly WindowAnchor[] = ['default', 'top', 'middle', 'custom'];
 export const WINDOW_LIMITS = { cardWidth: [560, 1200], rows: [4, 14] } as const;
-export const DEFAULT_WINDOW: Readonly<WindowPrefs> = Object.freeze({ cardWidth: 680, rows: 9, x: null, y: null });
+export const DEFAULT_WINDOW: Readonly<WindowPrefs> = Object.freeze({ cardWidth: 680, rows: 9, x: null, y: null, anchor: 'default' as WindowAnchor });
 
 /** Nilai rusak/di luar rentang jatuh ke bawaan atau dibatasi; posisi harus berpasangan. */
 export function normalizeWindow(raw: unknown): WindowPrefs {
@@ -62,6 +66,10 @@ export function normalizeWindow(raw: unknown): WindowPrefs {
   }
   const ok = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 100_000;
   if (ok(u.x) && ok(u.y)) { out.x = Math.round(u.x); out.y = Math.round(u.y); }
+  // Konfigurasi lama tanpa anchor: posisi tersimpan berarti pengguna pernah menyeret.
+  if (typeof u.anchor === 'string' && (WINDOW_ANCHORS as readonly string[]).includes(u.anchor)) out.anchor = u.anchor as WindowAnchor;
+  else if (out.x !== null) out.anchor = 'custom';
+  if (out.anchor === 'custom' && out.x === null) out.anchor = 'default';
   return out;
 }
 

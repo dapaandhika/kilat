@@ -62,6 +62,18 @@ function openHeight(): number {
   return Math.min(320, Math.max(150, full.scrollHeight));
 }
 
+/** Panggil fn sekali setelah semua spring berhenti (onRest masing-masing, atau langsung bila sudah diam). */
+function whenAllRest(springs: Spring[], fn: () => void): void {
+  let left = 0;
+  const one = () => { if (--left === 0) fn(); };
+  for (const s of springs) {
+    if (!s.moving) continue;
+    left++;
+    s.onRest = () => { s.onRest = null; one(); };
+  }
+  if (left === 0) fn();
+}
+
 function go(s: Spring, v: number, opts: typeof GROW): void { if (anim()) s.to(v, opts); else s.snap(v); }
 
 function setState(next: typeof state): void {
@@ -87,7 +99,8 @@ function setState(next: typeof state): void {
     go(R, target.r, prev === 'open' ? SHRINK : GROW);
     if (prev === 'open') {
       const done = () => { if (state !== 'open') api.size(false); };
-      if (anim()) H.onRest = () => { H.onRest = null; done(); }; else done();
+      // Area jendela baru diperkecil setelah lebar, tinggi, DAN sudut berhenti, supaya kapsul tidak terpotong.
+      if (anim()) whenAllRest([W, H, R], done); else done();
     }
   };
   if (prev === 'open' && anim()) contentO.tween(0, 110, easeIn, { done: shrink });
