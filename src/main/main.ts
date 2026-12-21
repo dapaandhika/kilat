@@ -13,6 +13,7 @@ import { parseQuery, search } from './search';
 import { UsageStore } from './usage';
 import { FileIndex, loadCache, saveCache } from './indexer/file-index';
 import { IndexWatcher } from './indexer/watcher';
+import { estimate, type IndexProgress, type WalkProgress } from './indexer/progress';
 import { AppIndex, scanApps } from './providers/apps';
 import { nodeExec, runAction, type InternalAction, type Mode, type Outcome } from './actions';
 import { pickIconSource } from './icons';
@@ -39,6 +40,10 @@ let configFile = '';
 let userData = '';
 let watcher: IndexWatcher | null = null;
 let indexing = false;
+/** Progres indeks ulang yang sedang berjalan (null bila tidak mengindeks). */
+let indexProgress: IndexProgress | null = null;
+/** Ukuran indeks sebelum pemindaian ini, untuk memperkirakan persen. */
+let indexPrevTotal = 0;
 let worker: Worker | null = null;
 let quitting = false;
 let activeHotkey: string | null = null;
@@ -423,7 +428,7 @@ function applyLoginItem(): void {
 }
 
 function status() {
-  return { indexing, files: files.size, apps: apps.size };
+  return { indexing, files: files.size, apps: apps.size, progress: indexing ? indexProgress : null };
 }
 
 function sendStatus(): void {
@@ -447,10 +452,12 @@ function reindex(force = false): Promise<void> {
     return Promise.resolve();
   }
   indexing = true;
+  indexPrevTotal = files.size;
+  indexProgress = { count: 0, pct: indexPrevTotal >= 500 ? 0 : null, dir: '', root: 0, roots: config.roots.length };
   sendStatus();
   return new Promise<void>(resolve => {
     const finish = () => {
-      indexing = false; worker = null; sendStatus(); resolve();
+      indexing = false; indexProgress = null; worker = null; sendStatus(); resolve();
       if (reindexQueued) { reindexQueued = false; void reindex(); }
     };
     try {
@@ -463,8 +470,11 @@ function reindex(force = false): Promise<void> {
         },
       });
     } catch (e) { console.warn('[kilat] worker gagal', e); return finish(); }
-    worker.on('message', (m: { type: string; entries?: never[]; message?: string }) => {
-      if (m.type === 'done' && m.entries) {
+    worker.on('message', (m: { type: string; entries?: never[]; message?: string; progress?: WalkProgress }) => {
+      if (m.type === 'progress' && m.progress) {
+        indexProgress = estimate(m.progress, indexPrevTotal);
+        sendStatus();
+      } else if (m.type === 'done' && m.entries) {
         files.replaceAll(m.entries);
         saveCache(path.join(userData, 'index-cache.json'), m.entries);
         watcher?.stop();

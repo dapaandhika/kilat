@@ -197,7 +197,10 @@
       <div class="card">
         <div id="roots"></div>
         <div class="row foot">
-          <small id="index-status" class="muted"></small>
+          <div class="istat">
+            <small id="index-status" class="muted" aria-live="polite"></small>
+            <progress id="index-progress" max="100" hidden></progress>
+          </div>
           <div class="btns">
             <button id="add-root" type="button">Tambah folder…</button>
             <button id="reindex" type="button">Indeks ulang sekarang</button>

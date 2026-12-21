@@ -81,7 +81,7 @@ function mockLauncher() {
     onAnimateOut(f) { window.__animateOut = f; },
     onHidden(f) { window.__hidden = f; },
     onRefresh(f) { window.__refresh = f; },
-    onStatus(f) { f({ indexing: false, files: 128421, apps: 94 }); },
+    onStatus(f) { window.__status = f; f({ indexing: false, files: 128421, apps: 94 }); },
   };
 }
 
@@ -919,8 +919,17 @@ async function windowGestures(browser) {
   assert.equal(await gx(), `${500 + PAD_X}px`, 'kaca mengikuti jendela yang digeser');
   await page.evaluate(() => window.__moved(null));
   assert.ok(!(await page.evaluate(() => document.body.classList.contains('snap'))), 'pindah layar: kaca pekat');
+  // Progres indeks ulang: garis di kapsul + teks di footer.
+  await page.evaluate(() => window.__status({ indexing: true, files: 1000, apps: 9, progress: { count: 12340, pct: 42, dir: 'C:\\Users\\nama\\Documents', root: 1, roots: 7 } }));
+  assert.ok(await page.evaluate(() => document.body.classList.contains('indexing')));
+  assert.equal(await page.$eval('#iprog', e => e.getAttribute('aria-valuenow')), '42');
+  assert.match(await page.$eval('#status', e => e.textContent), /^Mengindeks 42% · 12\.340 item/);
+  await page.evaluate(() => window.__status({ indexing: true, files: 0, apps: 9, progress: { count: 10, pct: null, dir: '', root: 0, roots: 7 } }));
+  assert.ok(await page.$eval('#iprog', e => e.classList.contains('unknown')), 'tanpa perkiraan: garis berjalan');
+  await page.evaluate(() => window.__status({ indexing: false, files: 1500, apps: 9 }));
+  assert.ok(!(await page.evaluate(() => document.body.classList.contains('indexing'))));
   assert.deepEqual(errors, []);
-  console.log('  seret & ubah ukuran: ok');
+  console.log('  seret & ubah ukuran, progres indeks: ok');
   await ctx.close();
 }
 

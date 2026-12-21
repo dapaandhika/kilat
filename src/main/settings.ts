@@ -1,9 +1,10 @@
 import os from 'node:os';
 import path from 'node:path';
+import type { IndexProgress } from './indexer/progress';
 import { BrowserWindow, dialog, globalShortcut, ipcMain, nativeTheme, type IpcMainInvokeEvent } from 'electron';
 import { defaultConfig, mergeConfig, type Config } from './config';
 
-export interface SettingsStatus { indexing: boolean; files: number; apps: number }
+export interface SettingsStatus { indexing: boolean; files: number; apps: number; progress?: IndexProgress | null }
 
 export interface SettingsHost {
   dist: string;

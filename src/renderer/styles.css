@@ -105,6 +105,15 @@ svg.ic { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: roun
 kbd { font: inherit; font-size: 10.5px; padding: 1px 5px; border-radius: 4px; background: var(--kbd); margin: 0 1px; }
 #status { margin-left: auto; margin-right: 10px; }
 
+/* Progres indeks ulang: garis tipis di tepi bawah kapsul (lebar = persen; tanpa perkiraan = garis berjalan). */
+#iprog { position: absolute; left: 22px; right: 22px; bottom: 3px; height: 2px; border-radius: 1px; overflow: hidden; opacity: 0;
+  pointer-events: none; transition: opacity .25s; background: var(--line); }
+#iprog::after { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--ip, 0%); background: var(--accent); border-radius: inherit; transition: width .3s ease-out; }
+#iprog.unknown::after { width: 30%; animation: iprog 1.2s ease-in-out infinite; }
+@keyframes iprog { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+body.indexing #iprog { opacity: 1; }
+body.no-anim #iprog.unknown::after { animation: none; width: 100%; opacity: .5; }
+
 /* Seret & ubah ukuran: kapsul (di luar teks) dan footer menggeser jendela; pegangan di pojok kanan bawah. */
 #bar, #foot { cursor: grab; }
 #q { cursor: text; }

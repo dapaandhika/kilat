@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { Filter, ItemView } from '../main/types';
 import type { Category5, GlassTuning, Style } from '../main/config';
 import type { MotionPrefs } from '../main/motion';
+import type { IndexProgress } from '../main/indexer/progress';
 
 export type ActivateMode = 'open' | 'reveal' | 'copy' | 'delete';
 export type { Category5, GlassTuning, Style };
@@ -45,7 +46,7 @@ export interface KilatApi {
   onAnimateOut(cb: () => void): void;
   onHidden(cb: () => void): void;
   onRefresh(cb: () => void): void;
-  onStatus(cb: (s: { indexing: boolean; files: number; apps: number }) => void): void;
+  onStatus(cb: (s: { indexing: boolean; files: number; apps: number; progress?: IndexProgress | null }) => void): void;
 }
 
 const api: KilatApi = {

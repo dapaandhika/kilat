@@ -1,3 +1,4 @@
+import { progressText } from '../main/indexer/progress';
 import type { Config } from '../main/config';
 import type { SettingsApi, SettingsState } from '../preload/settings-preload';
 
@@ -386,8 +387,12 @@ function bindFolders(): void {
 
 function renderStatus(): void {
   const s = state.status;
+  const bar = $('index-progress') as HTMLProgressElement;
+  bar.hidden = !s.indexing;
+  // Tanpa perkiraan persen, <progress> tanpa value tampil sebagai bilah berjalan.
+  if (s.indexing && s.progress?.pct != null) bar.value = s.progress.pct; else bar.removeAttribute('value');
   $('index-status').textContent = s.indexing
-    ? 'Sedang mengindeks…'
+    ? progressText(s.progress, 60)
     : `${s.files.toLocaleString('id-ID')} file dan folder · ${s.apps.toLocaleString('id-ID')} aplikasi terindeks`;
   const r = state.ratesUpdated;
   $('rates-info').textContent = r

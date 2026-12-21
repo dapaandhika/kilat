@@ -3,6 +3,7 @@ import type { ActivateMode, Category5, GlassTuning, KilatApi, Layout, ShowOpts, 
 import { Spring, easeIn, easeOut, settleAll, setTimeScale, type Ease, type SpringOpts } from './spring';
 import { DEFAULT_MOTION, normalizeMotion, type MotionPrefs } from '../main/motion';
 import { TabChord, type ChordAction } from './chord';
+import { progressText } from '../main/indexer/progress';
 
 declare global { interface Window { kilat: KilatApi } }
 
@@ -29,6 +30,7 @@ const keysEl = $('keys');
 const statusEl = $('status');
 const fx = $('fx');
 const grip = $('grip');
+const iprog = $('iprog');
 
 // ------------------------------------------------------------ tata letak (px)
 
@@ -1683,7 +1685,14 @@ api.onRefresh(() => {
 });
 
 api.onStatus(s => {
-  statusEl.textContent = s.indexing ? 'Mengindeks…' : `${s.files.toLocaleString('id-ID')} file · ${s.apps} aplikasi`;
+  statusEl.textContent = s.indexing ? progressText(s.progress, 34) : `${s.files.toLocaleString('id-ID')} file · ${s.apps} aplikasi`;
+  // Garis tipis di bawah kapsul: terlihat walau panel hasil tertutup. Tanpa perkiraan persen: garis berjalan.
+  body.classList.toggle('indexing', s.indexing);
+  const pct = s.indexing ? s.progress?.pct ?? null : null;
+  iprog.classList.toggle('unknown', s.indexing && pct === null);
+  iprog.style.setProperty('--ip', `${pct ?? 0}%`);
+  iprog.title = s.indexing ? progressText(s.progress, 80) : '';
+  if (pct === null) iprog.removeAttribute('aria-valuenow'); else iprog.setAttribute('aria-valuenow', String(pct));
 });
 
 // Windows "Animation effects" dimatikan saat Kilat berjalan: hentikan semua gerakan seketika.
