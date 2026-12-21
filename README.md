@@ -170,7 +170,3 @@ Structure:
 * `src/renderer/`: launcher UI
 * `src/settings/`: Settings window
 * `src/banner/`: timer notifications
-
-```
-
-```
