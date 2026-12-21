@@ -733,6 +733,38 @@ async function layoutAndEdges(browser) {
 const frameFails = [];
 
 /** Liquid Glass + Pengaturan → Animasi: keterangan tombol (#tip) dan uji per-frame saat mengetik. */
+/** Kaca adaptif: latar putih → kaca terang & teks gelap walau tema gelap; latar hitam → sebaliknya. */
+async function adaptiveGlass(browser) {
+  for (const [scheme, fill, want] of [['dark', '#ffffff', 'light'], ['light', '#101014', 'dark'], ['dark', '#101014', 'dark']]) {
+    const ctx = await browser.newContext({ viewport: { width: VW, height: VH }, deviceScaleFactor: 1, colorScheme: scheme });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    await page.addInitScript(mockLauncher);
+    await page.goto(launcherUrl);
+    await page.waitForSelector('#q');
+    await page.evaluate(([f]) => {
+      const c = document.createElement('canvas'); c.width = 480; c.height = 270;
+      const x = c.getContext('2d'); x.fillStyle = f; x.fillRect(0, 0, 480, 270);
+      window.__show({ style: 'glass', animations: false, snapshot: { url: c.toDataURL('image/png'), width: 1920, height: 1080, origin: { x: 600, y: 200 } } });
+    }, [fill]);
+    await page.waitForFunction(() => document.body.classList.contains('snap'));
+    const tone = await page.evaluate(() => document.body.dataset.tone || null);
+    assert.equal(tone, want, `kaca adaptif: tema ${scheme}, latar ${fill}`);
+    const fg = await page.$eval('#q', e => getComputedStyle(e).color);
+    const lum = fg.match(/\d+/g).slice(0, 3).map(Number).reduce((a, b) => a + b, 0) / 3;
+    assert.ok(want === 'light' ? lum < 100 : lum > 160, `warna teks ${fg} tidak cocok untuk kaca ${want}`);
+    if (scheme === 'dark' && want === 'light') {
+      await page.keyboard.type('chrome');
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: path.join(outDir, 'kaca-adaptif-latar-putih.png') });
+    }
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+  console.log('  kaca adaptif: ok');
+}
+
 async function glassMotion(browser) {
   const ctx = await browser.newContext({ viewport: { width: VW, height: VH }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
@@ -1073,6 +1105,7 @@ async function quickInspect(browser) {
   await reducedMotion(browser);
   await layoutAndEdges(browser);
   await glassMotion(browser);
+  await adaptiveGlass(browser);
   for (const scheme of ['dark', 'light']) {
     await launcher(browser, scheme);
     await settings(browser, scheme);

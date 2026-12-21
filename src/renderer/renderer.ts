@@ -875,6 +875,7 @@ function placeGlass(el: HTMLElement, gbg: HTMLElement, dx = 0, w = el.offsetWidt
 }
 function placeAllGlass(): void {
   if (!hasSnap) return;
+  updateTone();
   placeGlass(bar, bar.querySelector('.gbg') as HTMLElement, 0, Math.max(BAR_MIN, Math.min(W, barW.value)), 56);
   placeGlass(res, res.querySelector('.gbg') as HTMLElement, 0, W, Math.max(0, resH.value));
   for (const r of cats.values()) placeGlass(r.el, r.gbg, r.x.value, BTN, BTN);
@@ -883,7 +884,7 @@ function placeAllGlass(): void {
 /** Transparansi kaca: tint & blur; bayangan teks menguat saat kaca makin bening agar tetap terbaca. */
 function applyGlassVars(): void {
   const T = glass.transparency / 100;
-  const dark = darkMode.matches;
+  const dark = tone ? tone === 'dark' : darkMode.matches;
   let tint = dark ? 0.82 - 0.42 * T : 0.66 - 0.5 * T;
   // Tanpa potongan layar tidak ada yang bisa diburamkan: kaca dibuat lebih pekat supaya tetap terbaca.
   if (!hasSnap) tint = Math.max(tint, dark ? 0.86 : 0.82);
@@ -1594,6 +1595,55 @@ function syncMotionClass(): void {
   body.classList.toggle('no-anim', !animating());
 }
 
+/**
+ * Kaca adaptif: kecerahan rata-rata layar di belakang kartu menentukan kaca terang (teks gelap) atau gelap
+ * (teks terang), lepas dari tema Windows, seperti Liquid Glass Apple. Tanpa potongan layar: ikut tema sistem.
+ * Grid kecerahan (≈96 kolom) dihitung sekali per potongan layar; tiap geser/ubah ukuran cukup merata-ratakan sel.
+ */
+let tone: 'light' | 'dark' | null = null;
+let lumGrid: { w: number; h: number; sx: number; sy: number; v: Float32Array } | null = null;
+function lumAt(x: number, y: number, w: number, h: number): number | null {
+  const g = lumGrid;
+  if (!g) return null;
+  const x0 = Math.max(0, Math.floor(x * g.sx)), x1 = Math.min(g.w, Math.ceil((x + w) * g.sx));
+  const y0 = Math.max(0, Math.floor(y * g.sy)), y1 = Math.min(g.h, Math.ceil((y + h) * g.sy));
+  let sum = 0, n = 0;
+  for (let j = y0; j < y1; j++) for (let i = x0; i < x1; i++) { sum += g.v[j * g.w + i] ?? 0; n++; }
+  return n ? sum / n : null;
+}
+function updateTone(): void {
+  const h = 56 + Math.max(0, resH.value);
+  const L = lumAt(winOff.x, winOff.y, W, h);
+  // Ambang dengan histeresis supaya tidak berkedip di latar abu-abu menengah.
+  let next = tone;
+  if (L === null) next = null;
+  else if (L > 0.62) next = 'light';
+  else if (L < 0.45) next = 'dark';
+  else if (tone === null) next = darkMode.matches ? 'dark' : 'light';
+  if (next === tone) return;
+  tone = next;
+  if (tone) body.dataset.tone = tone; else delete body.dataset.tone;
+  applyGlassVars();
+}
+function buildLumGrid(c: HTMLCanvasElement, screenWidth: number): void {
+  const gw = 96, gh = Math.max(1, Math.round(96 * c.height / c.width));
+  const t = document.createElement('canvas');
+  t.width = gw; t.height = gh;
+  const ctx = t.getContext('2d', { willReadFrequently: true });
+  if (!ctx) { lumGrid = null; return; }
+  ctx.drawImage(c, 0, 0, gw, gh);
+  const d = ctx.getImageData(0, 0, gw, gh).data;
+  const v = new Float32Array(gw * gh);
+  const lin = (u: number) => { u /= 255; return u <= 0.04045 ? u / 12.92 : ((u + 0.055) / 1.055) ** 2.4; };
+  for (let i = 0; i < v.length; i++) {
+    // Kecerahan relatif (WCAG), dinaikkan ke skala persepsi agar ambang mudah dibaca.
+    const Y = 0.2126 * lin(d[i * 4] ?? 0) + 0.7152 * lin(d[i * 4 + 1] ?? 0) + 0.0722 * lin(d[i * 4 + 2] ?? 0);
+    v[i] = Y ** (1 / 2.2);
+  }
+  const screenHeight = screenWidth * c.height / c.width;
+  lumGrid = { w: gw, h: gh, sx: gw / screenWidth, sy: gh / screenHeight, v };
+}
+
 /** Posisi jendela di gambar layar kaca. */
 let winOff = { x: 0, y: 0 };
 
@@ -1607,6 +1657,8 @@ let snapToken = 0;
 function setSnapshot(snap: Snapshot | null): void {
   const token = ++snapToken;
   hasSnap = false;
+  lumGrid = null;
+  if (tone) { tone = null; delete body.dataset.tone; }
   body.classList.remove('snap');
   body.style.removeProperty('--snap');
   if (!snap?.url || !snap.origin || style !== 'glass') return;
@@ -1645,6 +1697,7 @@ async function blurSnapshot(src: string, screenWidth: number, blurPx: number): P
   const pad = Math.ceil(r * 2);
   ctx.drawImage(img, -pad, -pad, w + 2 * pad, h + 2 * pad);
   ctx.drawImage(img, 0, 0);
+  buildLumGrid(c, screenWidth);
   return c.toDataURL('image/jpeg', 0.9);
 }
 
