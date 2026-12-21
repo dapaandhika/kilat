@@ -23,11 +23,11 @@ describe('config', () => {
   it('gaya, urutan kategori, dan kaca divalidasi', () => {
     expect(base.style).toBe('klasik');
     expect(base.categoryOrder).toEqual(['app', 'file', 'window', 'clip', 'command']);
-    expect(base.glass).toEqual({ transparency: 60 });
+    expect(base.glass).toEqual({ transparency: 60, effect: true, intensity: 60 });
     const ok = mergeConfig(base, { style: 'glass', categoryOrder: ['file', 'app', 'command', 'clip', 'window'], glass: { transparency: 33.4 } });
     expect(ok.style).toBe('glass');
     expect(ok.categoryOrder).toEqual(['file', 'app', 'command', 'clip', 'window']);
-    expect(ok.glass).toEqual({ transparency: 33 });
+    expect(ok.glass).toEqual({ transparency: 33, effect: true, intensity: 60 });
     for (const bad of [['app', 'app', 'file', 'clip', 'window'], ['app', 'file'], ['app', 'file', 'window', 'clip', 'all'], 'app']) {
       expect(mergeConfig(base, { categoryOrder: bad }).categoryOrder).toEqual(base.categoryOrder);
     }
@@ -80,7 +80,7 @@ describe('config', () => {
     const old = mergeConfig(base, { glass: { liquid: 70, transparency: 45 } });
     expect(old.motion.liquid).toBe(0);
     expect(old.motion).toEqual(DEFAULT_MOTION);
-    expect(old.glass).toEqual({ transparency: 45 });
+    expect(old.glass).toEqual({ transparency: 45, effect: true, intensity: 60 });
     // nilai yang sengaja diubah pengguna ikut pindah
     expect(mergeConfig(base, { glass: { liquid: 40 } }).motion).toEqual({ ...DEFAULT_MOTION, liquid: 40 });
     expect(mergeConfig(base, { glass: { liquid: 0 } }).motion.liquid).toBe(0);
@@ -90,7 +90,10 @@ describe('config', () => {
     expect(mergeConfig(base, { glass: { liquid: NaN } }).motion.liquid).toBe(0);
     expect(mergeConfig(base, { glass: { liquid: '40' } }).motion.liquid).toBe(0);
     // glass hasil merge tidak lagi membawa liquid
-    expect(mergeConfig(base, { glass: { liquid: 40 } }).glass).toEqual({ transparency: 60 });
+    expect(mergeConfig(base, { glass: { liquid: 40 } }).glass).toEqual({ transparency: 60, effect: true, intensity: 60 });
+    // 0.4: efek kaca & intensitas, nilai salah diabaikan atau dibatasi
+    expect(mergeConfig(base, { glass: { effect: false, intensity: 140 } }).glass).toEqual({ transparency: 60, effect: false, intensity: 100 });
+    expect(mergeConfig(base, { glass: { effect: 'no', intensity: 'x' } }).glass).toEqual({ transparency: 60, effect: true, intensity: 60 });
     // objek motion eksplisit menang atas glass.liquid
     expect(mergeConfig(base, { glass: { liquid: 40 }, motion: { liquid: 15 } }).motion.liquid).toBe(15);
     expect(mergeConfig(base, { glass: { liquid: 40 }, motion: {} }).motion.liquid).toBe(0);

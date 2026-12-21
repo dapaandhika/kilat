@@ -84,11 +84,19 @@
         <h2>Atur kaca (Liquid Glass)</h2>
         <div class="card">
           <div class="row">
+            <div class="lbl"><b>Efek kaca</b><small>Memburamkan layar di belakang Kilat. Matikan untuk kaca pekat yang paling ringan dan membuka tanpa jeda.</small></div>
+            <div class="ctl"><input id="glass-effect" type="checkbox" class="switch" aria-label="Efek kaca" /></div>
+          </div>
+          <div class="row" id="glass-intensity-row">
+            <div class="lbl"><b>Intensitas</b><small>Kekuatan blur dan pembiasan di tepi kaca. Tidak memengaruhi kelancaran animasi: blur dihitung sekali saat Kilat dibuka.</small></div>
+            <div class="ctl"><input id="glass-intensity" type="range" min="0" max="100" step="5" aria-label="Intensitas efek kaca" /><output id="glass-intensity-v" for="glass-intensity"></output></div>
+          </div>
+          <div class="row">
             <div class="lbl"><b>Transparansi</b><small>Makin tinggi makin bening dan blur makin tipis; bayangan teks menguat agar tetap terbaca.</small></div>
             <div class="ctl"><input id="glass-transparency" type="range" min="0" max="100" step="5" aria-label="Transparansi" /><output id="glass-transparency-v" for="glass-transparency"></output></div>
           </div>
           <div class="row foot">
-            <small class="muted">Kaca memburamkan apa pun di belakang Kilat; membuka sedikit lebih lambat (±0,1–0,2 detik) di gaya ini.</small>
+            <small class="muted">Dengan efek kaca menyala, Kilat mengambil gambar kecil layar sesaat sebelum muncul (hanya di memori).</small>
             <div class="btns"><button id="glass-reset" type="button">Kembalikan bawaan</button></div>
           </div>
         </div>

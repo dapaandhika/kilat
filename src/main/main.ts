@@ -31,6 +31,8 @@ import { FILTERS, type Filter, type Item, type ItemView, type Removable } from '
 
 /** Batas waktu mengambil potongan layar untuk Liquid Glass; lewat dari ini Kilat tampil dengan kaca pekat. */
 const SNAPSHOT_TIMEOUT_MS = 600;
+/** Gambar layar untuk kaca diambil 1/SNAP_SCALE ukuran layar. */
+const SNAP_SCALE = 4;
 const IS_WIN = process.platform === 'win32';
 const DIST = path.join(__dirname, '..');
 
@@ -173,7 +175,9 @@ async function showWindow(): Promise<void> {
   layoutNow = { cardWidth: placed.cardWidth, rows: config.window.rows };
   win.setBounds(bounds);
   // Liquid Glass: ambil gambar layar dulu, baru tampil (screenshot tetap normal).
-  const snapshot = config.style === 'glass' ? await captureDisplay(display) : null;
+  // Efek kaca mati (atau intensitas 0): tidak ada gambar layar sama sekali, jadi tidak ada jeda membuka.
+  const wantsSnap = config.style === 'glass' && config.glass.effect && config.glass.intensity > 0;
+  const snapshot = wantsSnap ? await captureDisplay(display) : null;
   snapDisplay = snapshot ? display : null;
   if (!win || win.isVisible()) return;
   // Area transparan di sekitar kartu meneruskan klik ke jendela di belakangnya (Windows/macOS).
@@ -226,12 +230,14 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
  */
 async function captureDisplay(display: Display): Promise<string | null> {
   try {
-    const sources = await withTimeout(desktopCapturer.getSources({ types: ['screen'], thumbnailSize: display.size }), SNAPSHOT_TIMEOUT_MS);
+    // Seperempat ukuran sudah cukup: gambar ini akan diburamkan. Jauh lebih cepat diambil, dikodekan,
+    // dan dikirim daripada ukuran penuh (1920×1080 → 480×270).
+    const thumb = { width: Math.max(64, Math.round(display.bounds.width / SNAP_SCALE)), height: Math.max(36, Math.round(display.bounds.height / SNAP_SCALE)) };
+    const sources = await withTimeout(desktopCapturer.getSources({ types: ['screen'], thumbnailSize: thumb }), SNAPSHOT_TIMEOUT_MS);
     if (!sources?.length) return null;
     const src = sources.find(s => s.display_id === String(display.id)) ?? (sources.length === 1 ? sources[0] : undefined);
     if (!src || src.thumbnail.isEmpty()) return null;
-    const img = src.thumbnail.resize({ width: display.bounds.width, height: display.bounds.height });
-    return `data:image/jpeg;base64,${img.toJPEG(80).toString('base64')}`;
+    return `data:image/jpeg;base64,${src.thumbnail.toJPEG(85).toString('base64')}`;
   } catch (e) {
     console.warn('[kilat] gambar layar untuk kaca gagal', e);
     return null;

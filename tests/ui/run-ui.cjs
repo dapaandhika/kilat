@@ -103,7 +103,7 @@ function mockSettings() {
     hotkey: 'Alt+Space', fallbackHotkey: 'Control+Space', searchEngine: 'https://www.google.com/search?q={q}',
     roots: [{ path: 'C:\\Users\\nama\\Desktop', depth: 8 }, { path: 'C:\\Users\\nama\\Documents', depth: 8 }, { path: 'C:\\Users\\nama\\Downloads', depth: 8 }],
     exclude: ['node_modules', '.git', 'AppData', '$Recycle.Bin'], skipHidden: true, maxIndexEntries: 1000000, launchAtLogin: true,
-    theme: 'system', animations: true, style: 'klasik', categoryOrder: ['app', 'file', 'window', 'clip', 'command'], glass: { transparency: 60 },
+    theme: 'system', animations: true, style: 'klasik', categoryOrder: ['app', 'file', 'window', 'clip', 'command'], glass: { transparency: 60, effect: true, intensity: 60 },
     motion: { speed: 100, liquid: 0, appear: 'embun', catStagger: true, morph: 'luncur', rows: 'luncur', squish: false, stretch: true, tip: true, tipDelay: 650, close: 'kecil' },
     pasteOnEnter: true, baseCurrency: 'IDR',
     features: { clipboard: true, clipboardPersist: false, windows: true, shortcuts: true, currency: true, emoji: true, kill: true, notes: true, timers: true },
@@ -588,6 +588,16 @@ async function settings(browser, scheme) {
   // Tampilan: hanya transparansi kaca; "Kekenyalan" pindah ke Animasi.
   assert.equal(await page.$$eval('#glass-liquid', e => e.length), 0, 'slider kekenyalan lama sudah tidak ada');
   assert.equal(await page.$eval('#glass-transparency', e => e.value), '60');
+  // 0.4: efek kaca (nyala/mati) + intensitas.
+  assert.equal(await page.$eval('#glass-intensity', e => e.value), '60');
+  assert.equal(await page.$eval('#glass-effect', e => e.checked), true);
+  await page.$eval('#glass-intensity', e => { e.value = '25'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.waitForFunction(() => window.__saves.at(-1)?.glass.intensity === 25);
+  await page.$eval('#glass-effect', e => e.click());
+  await page.waitForFunction(() => window.__saves.at(-1)?.glass.effect === false);
+  assert.ok(await page.$eval('#glass-intensity', e => e.disabled), 'intensitas nonaktif saat efek mati');
+  await page.$eval('#glass-effect', e => e.click());
+  await page.waitForFunction(() => window.__saves.at(-1)?.glass.effect === true);
 
   // Animasi: slider & pilihan tersimpan ke config.motion; "Kembalikan bawaan" memulihkan semuanya.
   const DEF_MOTION = { speed: 100, liquid: 0, appear: 'embun', catStagger: true, morph: 'luncur', rows: 'luncur', squish: false, stretch: true, tip: true, tipDelay: 650, close: 'kecil' };
@@ -921,7 +931,15 @@ async function windowGestures(browser) {
   const px = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
   await page.evaluate(src => { window.__hidden(); window.__show({ style: 'glass', animations: false, snapshot: { url: src, width: 2000, height: 1200, origin: { x: 300, y: 100 } } }); }, px);
   const gx = () => page.$eval('#bar .gbg', e => e.style.getPropertyValue('--gx'));
-  assert.ok(await page.evaluate(() => document.body.classList.contains('snap')));
+  // Gambar diburamkan sekali di kanvas (asinkron), lalu dipakai tanpa filter CSS per frame.
+  await page.waitForFunction(() => document.body.classList.contains('snap'));
+  const fx = await page.evaluate(() => ({
+    gbg: getComputedStyle(document.querySelector('#bar .gbg')).filter,
+    before: getComputedStyle(document.getElementById('bar'), '::before').filter,
+    snap: document.body.style.getPropertyValue('--snap').slice(0, 30),
+  }));
+  assert.deepEqual([fx.gbg, fx.before], ['none', 'none'], 'kaca ringan: tanpa filter blur per frame');
+  assert.match(fx.snap, /^url\("data:image\/jpeg/);
   assert.equal(await gx(), `${300 + PAD_X}px`);
   await page.evaluate(() => window.__moved({ x: 500, y: 100 }));
   assert.equal(await gx(), `${500 + PAD_X}px`, 'kaca mengikuti jendela yang digeser');

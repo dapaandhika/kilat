@@ -200,13 +200,22 @@ const CAT_LABELS: Record<Cat, { name: string; hint: string }> = {
 };
 
 function bindGlass(): void {
-  const pairs = [['transparency', 'glass-transparency']] as const;
+  const pairs = [['transparency', 'glass-transparency'], ['intensity', 'glass-intensity']] as const;
+  const effect = $<HTMLInputElement>('glass-effect');
+  const syncEffect = () => {
+    const row = $('glass-intensity-row');
+    row.classList.toggle('off', !cfg.glass.effect);
+    $<HTMLInputElement>('glass-intensity').disabled = !cfg.glass.effect;
+  };
   const paint = () => {
     for (const [k, id] of pairs) {
       $<HTMLInputElement>(id).value = String(cfg.glass[k]);
       $(`${id}-v`).textContent = `${cfg.glass[k]}%`;
     }
+    effect.checked = cfg.glass.effect;
+    syncEffect();
   };
+  effect.addEventListener('change', () => { cfg.glass.effect = effect.checked; syncEffect(); scheduleSave(); });
   for (const [k, id] of pairs) {
     const r = $<HTMLInputElement>(id);
     r.addEventListener('input', () => {

@@ -19,9 +19,13 @@ export const STYLE_LABELS: Record<Style, string> = {
 export type Category5 = Exclude<Filter, 'all'>;
 export const DEFAULT_ORDER: Category5[] = ['app', 'file', 'window', 'clip', 'command'];
 
-/** Liquid Glass: transparansi kaca, 0–100. (Kekenyalan pindah ke `motion.liquid` sejak 0.3.1.) */
-export interface GlassTuning { transparency: number }
-export const DEFAULT_GLASS: GlassTuning = { transparency: 60 };
+/**
+ * Liquid Glass. transparency: bening kaca 0–100. effect: memburamkan layar di belakang Kilat (mati = kaca
+ * pekat tanpa mengambil gambar layar, paling ringan). intensity: kekuatan blur & pembiasan tepi 0–100.
+ * (Kekenyalan pindah ke `motion.liquid` sejak 0.3.1.)
+ */
+export interface GlassTuning { transparency: number; effect: boolean; intensity: number }
+export const DEFAULT_GLASS: GlassTuning = { transparency: 60, effect: true, intensity: 60 };
 /** Kekenyalan bawaan 0.3.0; config lama dengan nilai ini dipindah ke bawaan baru (0 = seperti video). */
 const OLD_DEFAULT_LIQUID = 70;
 
@@ -182,6 +186,10 @@ export function mergeConfig(base: Config, user: unknown): Config {
   if (typeof g.transparency === 'number' && Number.isFinite(g.transparency)) {
     out.glass.transparency = Math.round(Math.max(0, Math.min(100, g.transparency)));
   }
+  if (typeof g.intensity === 'number' && Number.isFinite(g.intensity)) {
+    out.glass.intensity = Math.round(Math.max(0, Math.min(100, g.intensity)));
+  }
+  if (typeof g.effect === 'boolean') out.glass.effect = g.effect;
   if (u.motion && typeof u.motion === 'object') out.motion = normalizeMotion(u.motion, base.motion);
   else if (typeof g.liquid === 'number' && Number.isFinite(g.liquid) && Math.round(g.liquid) !== OLD_DEFAULT_LIQUID) {
     // Config 0.3.0: kekenyalan yang sengaja diubah pengguna ikut pindah; nilai bawaan lama (70) jadi 0.

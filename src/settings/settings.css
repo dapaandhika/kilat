@@ -162,3 +162,5 @@ output { min-width: 40px; text-align: right; font-variant-numeric: tabular-nums;
 #index-progress { width: 100%; max-width: 320px; height: 6px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--line, rgba(127,127,127,.2)); accent-color: var(--accent, #3d6bff); }
 #index-progress::-webkit-progress-bar { background: var(--line, rgba(127,127,127,.2)); }
 #index-progress::-webkit-progress-value { background: var(--accent, #3d6bff); transition: width .3s; }
+
+#glass-intensity-row.off { opacity: .5; }

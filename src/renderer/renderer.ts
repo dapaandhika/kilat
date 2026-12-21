@@ -73,7 +73,7 @@ let filter: Filter = 'all';
 const DEFAULT_CATS: Cat[] = ['app', 'file', 'window', 'clip', 'command'];
 let order: Cat[] = DEFAULT_CATS.slice();
 let style: Style = 'klasik';
-let glass: GlassTuning = { transparency: 60 };
+let glass: GlassTuning = { transparency: 60, effect: true, intensity: 60 };
 /** Pengaturan → Animasi (kecepatan, kekenyalan, gaya muncul/morph/tutup, dst.). */
 let motion: MotionPrefs = { ...DEFAULT_MOTION };
 /** Kekenyalan 0…1: 0 = halus tanpa pantulan seperti video referensi. */
@@ -861,8 +861,8 @@ function burstAt(el: HTMLElement, k = 1): void {
 }
 
 /** Kaca: sejajarkan potongan layar di lapisan .gbg dengan posisi permukaannya di jendela. */
-/** Perbesaran pembiasan di tepi kaca (lapisan ::before). */
-const REFRACT = 1.08;
+/** Perbesaran pembiasan di tepi kaca (lapisan ::before); ikut Intensitas (60 → 1,08). */
+let REFRACT = 1.08;
 function placeGlass(el: HTMLElement, gbg: HTMLElement, dx = 0, w = el.offsetWidth, h = el.offsetHeight): void {
   const o = offsetIn(el, null);
   // Koordinat di gambar layar = posisi jendela di layar + posisi permukaan di jendela.
@@ -889,6 +889,8 @@ function applyGlassVars(): void {
   if (!hasSnap) tint = Math.max(tint, dark ? 0.86 : 0.82);
   body.style.setProperty('--gt', tint.toFixed(3));
   body.style.setProperty('--gb', `${(34 - 16 * T).toFixed(1)}px`);
+  REFRACT = 1 + 0.0013 * glass.intensity;
+  body.style.setProperty('--rs', REFRACT.toFixed(4));
   body.style.setProperty('--gts', (dark ? 0.3 + 0.5 * T : 0.35 + 0.55 * T).toFixed(2));
   body.style.setProperty('--wob', `${P().wobble.toFixed(1)}deg`);
 }
@@ -900,7 +902,7 @@ function applyAppearance(raw: Partial<{ style: Style; order: Cat[]; glass: Glass
   const next = {
     style: (raw.style && (raw.style === 'glass' || raw.style in PRESETS) ? raw.style : 'klasik') as Style,
     order: okOrder ? raw.order! : DEFAULT_CATS,
-    glass: { transparency: raw.glass?.transparency ?? 60 },
+    glass: { transparency: raw.glass?.transparency ?? 60, effect: raw.glass?.effect !== false, intensity: raw.glass?.intensity ?? 60 },
   };
   motion = normalizeMotion(raw.motion ?? {});
   setTimeScale(motion.speed / 100);
@@ -1595,15 +1597,55 @@ function syncMotionClass(): void {
 /** Posisi jendela di gambar layar kaca. */
 let winOff = { x: 0, y: 0 };
 
+let snapToken = 0;
+
+/**
+ * Kaca ringan: gambar layar (sudah 1/4 ukuran dari proses utama) diburamkan SEKALI di kanvas, lalu dipakai
+ * sebagai gambar latar biasa. Tidak ada `filter: blur()` CSS per frame, jadi animasi tidak memburamkan
+ * ulang beberapa lapisan selebar layar setiap frame. Sampai gambar siap (beberapa ms), kaca tampil pekat.
+ */
 function setSnapshot(snap: Snapshot | null): void {
-  hasSnap = !!snap?.url && !!snap.origin && style === 'glass';
-  body.classList.toggle('snap', hasSnap);
-  if (hasSnap && snap?.origin) {
-    winOff = { ...snap.origin };
-    body.style.setProperty('--snap', `url("${snap.url}")`);
-    body.style.setProperty('--vw', `${snap.width}px`);
-    body.style.setProperty('--vh', `${snap.height}px`);
-  } else body.style.removeProperty('--snap');
+  const token = ++snapToken;
+  hasSnap = false;
+  body.classList.remove('snap');
+  body.style.removeProperty('--snap');
+  if (!snap?.url || !snap.origin || style !== 'glass') return;
+  winOff = { ...snap.origin };
+  body.style.setProperty('--vw', `${snap.width}px`);
+  body.style.setProperty('--vh', `${snap.height}px`);
+  void blurSnapshot(snap.url, snap.width, glassBlurPx()).then(url => {
+    if (token !== snapToken || !url || !visible || style !== 'glass') return;
+    hasSnap = true;
+    body.classList.add('snap');
+    body.style.setProperty('--snap', `url("${url}")`);
+    applyGlassVars();
+    placeAllGlass();
+  });
+}
+
+/** Kekuatan blur (px pada ukuran layar penuh): naik dengan Intensitas, menipis saat kaca makin bening. */
+function glassBlurPx(): number {
+  const I = glass.intensity / 100, T = glass.transparency / 100;
+  return (10 + 36 * I) * (1.2 - 0.4 * T);
+}
+
+async function blurSnapshot(src: string, screenWidth: number, blurPx: number): Promise<string | null> {
+  const img = new Image();
+  img.src = src;
+  try { await img.decode(); } catch { return null; }
+  const w = img.naturalWidth, h = img.naturalHeight;
+  if (!w || !h) return null;
+  const r = Math.max(0.5, blurPx * (w / Math.max(1, screenWidth)));
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.filter = `blur(${r.toFixed(2)}px) saturate(1.5) brightness(1.04)`;
+  // Lapisan bawah direntangkan melewati tepi supaya pinggir layar tidak menggelap karena blur.
+  const pad = Math.ceil(r * 2);
+  ctx.drawImage(img, -pad, -pad, w + 2 * pad, h + 2 * pad);
+  ctx.drawImage(img, 0, 0);
+  return c.toDataURL('image/jpeg', 0.9);
 }
 
 // ------------------------------------------------------------ ukuran & posisi jendela
